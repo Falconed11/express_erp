@@ -19,6 +19,16 @@ const table = "proyek";
 const SEARCHABLE_PROJECT_COLUMNS = ["p.nama", "p.klien", "i.nama", "pr.nama"];
 const sqlIdPenawaran = `(select CASE WHEN EXISTS (SELECT 1 FROM ${table} where DATE_FORMAT(tanggal_penawaran, '%m %Y')=DATE_FORMAT(?, '%m %Y')) THEN (select id_penawaran + 1 from ${table} where DATE_FORMAT(tanggal_penawaran, '%m %Y')=DATE_FORMAT(?, '%m %Y') order by id_penawaran desc limit 1) ELSE 1 END AS result)`;
 
+const normalizeCustomInstitutionName = (value) => {
+  if (value == null) return null;
+  if (typeof value !== "string" || value.length > 255) {
+    const error = new Error("Nama kustom instansi maksimal 255 karakter.");
+    error.statusCode = 400;
+    throw error;
+  }
+  return value.trim() || null;
+};
+
 const list = async ({
   id,
   id_instansi,
@@ -246,7 +256,7 @@ const getNextProyekId = async (tanggal, conn) => {
 };
 const update = async ({
   id,
-  id_instansi = null,
+  id_instansi,
   instansi,
   swasta,
   kota,
@@ -263,6 +273,7 @@ const update = async ({
   if (!data) throw new Error(`Data id: ${id} not found`);
   const allowedFields = [
     "id_instansi",
+    "instansi_kustom",
     "id_perusahaan",
     "nama",
     "klien",
@@ -278,10 +289,17 @@ const update = async ({
   ];
   const fields = [];
   const values = [];
+  const isCustomInstitutionUpdate = Object.prototype.hasOwnProperty.call(
+    rest,
+    "instansi_kustom",
+  ) && rest.instansi_kustom !== undefined;
+  const customInstitutionName = isCustomInstitutionUpdate
+    ? normalizeCustomInstitutionName(rest.instansi_kustom)
+    : undefined;
   for (const [key, value] of Object.entries(rest)) {
     if (allowedFields.includes(key) && value !== undefined) {
       fields.push(`${key == "tanggal" ? "tanggal_penawaran" : key}=?`);
-      values.push(value);
+      values.push(key === "instansi_kustom" ? customInstitutionName : value);
     }
   }
   try {
@@ -301,6 +319,9 @@ const update = async ({
       if (shouldAssertStatusResetApproval({ id_statusproyek, isDetailUpdate })) {
         await assertOfferEditable(conn, id);
       }
+      if (isCustomInstitutionUpdate) {
+        await assertOfferEditable(conn, id);
+      }
       if (instansi && !id_instansi) {
         const customerInsertId = await customerCreate({
           nama: instansi,
@@ -312,9 +333,9 @@ const update = async ({
         });
         id_instansi = customerInsertId;
       }
-      if (id_instansi) {
+      if (id_instansi !== undefined) {
         fields.push("id_instansi=?");
-        values.push(id_instansi);
+        values.push(id_instansi || null);
       }
       if (id_statusproyek) {
         if (id_statusproyek == -1) {

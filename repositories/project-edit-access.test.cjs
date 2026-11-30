@@ -54,6 +54,7 @@ test("project detail updates exclude KOP-only and status-only updates", () => {
     isProjectDetailUpdate({ fields: ["klien=?"] }),
     true,
   );
+  assert.equal(isProjectDetailUpdate({ id_instansi: null }), true);
 });
 
 test("detail updates bypass approval lock while status-only reset keeps it", () => {

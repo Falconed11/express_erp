@@ -119,6 +119,12 @@ const ProyekModel = {
         id,
         newProjectId,
       );
+      await this.cloneTableRows(
+        conn,
+        "proyek_catatan_klien",
+        id,
+        newProjectId,
+      );
       await this.cloneTableRows(conn, "rekapitulasiproyek", id, newProjectId);
 
       return { insertId: newProjectId };

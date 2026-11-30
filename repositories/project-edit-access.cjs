@@ -1,6 +1,6 @@
 const isProjectDetailUpdate = ({ fields = [], id_instansi, instansi }) =>
   fields.some((field) => field !== "sembunyikankop=?") ||
-  Boolean(id_instansi) ||
+  id_instansi !== undefined ||
   Boolean(instansi);
 
 const shouldAssertStatusResetApproval = ({ id_statusproyek, isDetailUpdate }) =>

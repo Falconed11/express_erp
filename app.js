@@ -101,6 +101,7 @@ import produk from "./repositories/produk.cjs";
 import produkmasuk from "./repositories/produkmasuk.cjs";
 import produkkeluar from "./repositories/produkkeluar.cjs";
 import proyek from "./repositories/proyek.cjs";
+import proyekCatatanKlien from "./repositories/proyek-catatan-klien.cjs";
 import proyek_keteranganpenawaran from "./repositories/proyek_keteranganpenawaran.cjs";
 import rekapitulasiproyek from "./repositories/rekapitulasiproyek.cjs";
 import statuskaryawan from "./repositories/statuskaryawan.cjs";
@@ -1356,6 +1357,41 @@ app.delete("/api/proyek_keteranganpenawaran", async (req, res) => {
     .destroy(req.body)
     .then((_result) => res.json({ message: "Data berhasil dihapus" }))
     .catch((e) => res.status(400).json({ message: e.message }));
+});
+
+app.get("/api/proyekcatatanklien", async (req, res) => {
+  try {
+    res.json(await proyekCatatanKlien.list(req.query));
+  } catch (error) {
+    res.status(error.statusCode || 400).json({ message: error.message });
+  }
+});
+app.post("/api/proyekcatatanklien", async (req, res) => {
+  try {
+    res.json(
+      await proyekCatatanKlien.create({ ...req.body, user: req.user }),
+    );
+  } catch (error) {
+    res.status(error.statusCode || 400).json({ message: error.message });
+  }
+});
+app.put("/api/proyekcatatanklien", async (req, res) => {
+  try {
+    res.json(
+      await proyekCatatanKlien.update({ ...req.body, user: req.user }),
+    );
+  } catch (error) {
+    res.status(error.statusCode || 400).json({ message: error.message });
+  }
+});
+app.delete("/api/proyekcatatanklien", async (req, res) => {
+  try {
+    res.json(
+      await proyekCatatanKlien.destroy({ ...req.body, user: req.user }),
+    );
+  } catch (error) {
+    res.status(error.statusCode || 400).json({ message: error.message });
+  }
 });
 
 // rekapitulasiproyek
