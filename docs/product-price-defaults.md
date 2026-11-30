@@ -52,7 +52,14 @@ Creating, changing, or deleting a default recalculates active products' non-cust
 
 ## Product Filters
 
-The product page's custom-price filter uses `GET /api/v2/produk/page` with `customPrice`:
+The product page uses `GET /api/v2/produk/page`. Product-name search accepts `nama` and an optional `searchMode`:
+
+- `mirip` (default): a result may contain any search word in any searchable field.
+- `persis`: every search word must be contained in at least one searchable field. Words may match different fields and can appear in any order.
+
+Both modes use case-insensitive partial matching across product name, brand, main vendor, type, notes, and custom ID. Results are ordered by similarity before pagination.
+
+The custom-price filter uses `customPrice`:
 
 - `jual`: custom sale price
 - `batas`: custom boundary price

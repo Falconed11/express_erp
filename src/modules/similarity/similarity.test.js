@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   compareObject,
+  getSimilaritySortedPage,
   rankCandidates,
   textSimilarity as _textSimilarity,
   normalize as _normalize,
@@ -239,6 +240,76 @@ test("multiple candidates ranked correctly", () => {
   assert.deepEqual(
     candidates.map((candidate) => candidate.nama),
     ["baru ampli", "ampli"],
+  );
+});
+
+test("sorts all candidates before pagination and retains zero-score matches", () => {
+  const products = [
+    { id: 1, nama: "unrelated", merek: "", id_kustom: "", tipe: "" },
+    { id: 2, nama: "ampli", merek: "", id_kustom: "", tipe: "" },
+    { id: 3, nama: "baru ampli", merek: "", id_kustom: "", tipe: "" },
+    {
+      id: 4,
+      nama: "notes only",
+      merek: "",
+      id_kustom: "",
+      tipe: "",
+      keterangan: "ampli",
+    },
+    {
+      id: 5,
+      nama: "vendor only",
+      merek: "",
+      id_kustom: "",
+      tipe: "",
+      nmain_vendor: "ampli",
+    },
+  ];
+  const input = { nama: "ampli baru abc", merek: "", id_kustom: "", tipe: "" };
+  const firstPage = getSimilaritySortedPage(products, input, 1, 2);
+  const secondPage = getSimilaritySortedPage(products, input, 2, 2);
+  const thirdPage = getSimilaritySortedPage(products, input, 3, 2);
+
+  assert.deepEqual(
+    firstPage.map((candidate) => candidate.id),
+    [3, 2],
+  );
+  assert.deepEqual(
+    secondPage.map((candidate) => candidate.id),
+    [1, 4],
+  );
+  assert.deepEqual(
+    thirdPage.map((candidate) => candidate.id),
+    [5],
+  );
+});
+
+test("matching brand improves a product search rank across name and brand", () => {
+  const ranked = getSimilaritySortedPage(
+    [
+      {
+        id: 1,
+        nama: "mention 2mp",
+        nmerek: "Dahua",
+        id_kustom: "",
+        tipe: "",
+      },
+      {
+        id: 2,
+        nama: "mention 2mp",
+        nmerek: "Hikvision",
+        id_kustom: "",
+        tipe: "",
+      },
+    ],
+    { nama: "Hikvision 2mp" },
+    1,
+    10,
+  );
+
+  assert.deepEqual(
+    ranked.map((product) => product.id),
+    [2, 1],
   );
 });
 

@@ -181,9 +181,51 @@ const rankCandidates = (
           : "Possible",
     }));
 
+const sortCandidatesBySimilarity = (
+  products,
+  input,
+  fields = DEFAULT_FIELD_CONFIG,
+) =>
+  products
+    .map((product, index) => ({
+      product,
+      index,
+      matchPercent: Math.max(
+        compareObject(input, product, fields),
+        textSimilarity(
+          input.nama,
+          [getFieldValue(product, "nama"), getFieldValue(product, "merek")]
+            .filter(Boolean)
+            .join(" "),
+        ) ?? 0,
+      ),
+      nameMatchPercent:
+        textSimilarity(input.nama, getFieldValue(product, "nama")) ?? 0,
+    }))
+    .sort(
+      (left, right) =>
+        right.matchPercent - left.matchPercent ||
+        right.nameMatchPercent - left.nameMatchPercent ||
+        left.index - right.index,
+    )
+    .map(({ product }) => product);
+
+const getSimilaritySortedPage = (
+  products,
+  input,
+  page,
+  pageSize,
+  fields = DEFAULT_FIELD_CONFIG,
+) =>
+  sortCandidatesBySimilarity(products, input, fields).slice(
+    (page - 1) * pageSize,
+    page * pageSize,
+  );
+
 export {
   DEFAULT_FIELD_CONFIG,
   compareObject,
+  getSimilaritySortedPage,
   levenshtein,
   normalize,
   rankCandidates,

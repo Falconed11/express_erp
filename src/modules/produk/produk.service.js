@@ -5,6 +5,7 @@ import Model from "./produk.model.js";
 import {
   rankCandidates,
   DEFAULT_FIELD_CONFIG,
+  getSimilaritySortedPage,
 } from "../similarity/similarity.service.js";
 import { buildProductAuditEntries } from "./produk-audit.util.js";
 import { getIndonesiaDateTime } from "../../utils/audit.util.js";
@@ -162,8 +163,43 @@ const Service = {
   async getStockEntriesForExport() {
     return Model.getStockEntriesForExport();
   },
-  async getPage(filters) {
-    return Model.getPage(filters);
+  async getPage(filters = {}) {
+    if (!String(filters.nama ?? "").trim()) return Model.getPage(filters);
+
+    const {
+      candidates,
+      page,
+      pageSize,
+      total,
+      totalPages,
+    } = await Model.getPageCandidates(filters);
+    const pageCandidates = getSimilaritySortedPage(
+      candidates,
+      { nama: filters.nama },
+      page,
+      pageSize,
+      DEFAULT_FIELD_CONFIG,
+    );
+    const items = await Model.getPageItems(
+      pageCandidates.map((candidate) => candidate.id),
+      filters.id_perusahaan ?? null,
+    );
+    const itemsById = new Map(items.map((item) => [String(item.id), item]));
+
+    return {
+      items: pageCandidates.map((candidate) => {
+        const item = itemsById.get(String(candidate.id));
+        if (!item)
+          throw new Error(
+            `Product ${candidate.id} disappeared while loading ranked search results.`,
+          );
+        return item;
+      }),
+      total,
+      page,
+      pageSize,
+      totalPages,
+    };
   },
   async cleanStock() {
     return Model.cleanStock();

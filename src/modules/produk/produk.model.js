@@ -8,6 +8,102 @@ const { resolveProductPrices } = priceDefaultUtil;
 const { withTransaction } = transactionHelper;
 
 const TABLE_NAME = "produk";
+const buildPageFilter = ({
+  id,
+  kategori,
+  merek,
+  aktif,
+  isReadyStock,
+  nama,
+  searchMode = "mirip",
+  tipe,
+  id_kustom,
+  customPrice,
+} = {}) => {
+  const conditions = ["p.tanggal >= ?"];
+  const values = ["2025-01-01"];
+
+  if (id) {
+    conditions.push("p.id = ?");
+    values.push(id);
+  }
+  if (kategori) {
+    conditions.push("p.id_kategori = ?");
+    values.push(kategori);
+  }
+  if (merek) {
+    conditions.push("p.id_merek = ?");
+    values.push(merek);
+  }
+  if (String(tipe ?? "").trim()) {
+    conditions.push("LOWER(TRIM(COALESCE(p.tipe, ''))) = LOWER(TRIM(?))");
+    values.push(String(tipe).trim());
+  }
+  if (aktif === "0" || aktif === "1") {
+    conditions.push("p.aktif = ?");
+    values.push(aktif);
+  }
+  if (isReadyStock === "true" || isReadyStock === "1") {
+    conditions.push("p.stok > 0");
+  }
+
+  if (customPrice === "jual") conditions.push("p.hargajual_custom = 1");
+  if (customPrice === "batas") conditions.push("p.hargabatas_custom = 1");
+  if (customPrice === "either")
+    conditions.push("(p.hargajual_custom = 1 OR p.hargabatas_custom = 1)");
+  if (customPrice === "none")
+    conditions.push("(p.hargajual_custom = 0 AND p.hargabatas_custom = 0)");
+
+  const customId = String(id_kustom ?? "").trim();
+  if (customId) {
+    conditions.push("LOWER(COALESCE(p.id_kustom, '')) LIKE ?");
+    values.push(`%${customId.toLowerCase()}%`);
+  }
+
+  const searchTerms = String(nama ?? "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (searchTerms.length > 0) {
+    const searchColumns = [
+      "p.nama",
+      "m.nama",
+      "mv.nama",
+      "p.tipe",
+      "p.keterangan",
+      "p.id_kustom",
+    ];
+    const termConditions = searchTerms.map(
+      () =>
+        `(${searchColumns
+          .map((column) => `LOWER(COALESCE(${column}, '')) LIKE ?`)
+          .join(" OR ")})`,
+    );
+    conditions.push(
+      `(${termConditions.join(searchMode === "persis" ? " AND " : " OR ")})`,
+    );
+    values.push(
+      ...searchTerms.flatMap((term) => searchColumns.map(() => `%${term}%`)),
+    );
+  }
+
+  return { where: `WHERE ${conditions.join(" AND ")}`, values };
+};
+
+const getPageMetadata = (filters, total) => {
+  const pageSize = Math.min(
+    100,
+    Math.max(1, Number.parseInt(filters.pageSize, 10) || 25),
+  );
+  const totalPages = Math.ceil(total / pageSize);
+  const requestedPage = Math.max(1, Number.parseInt(filters.page, 10) || 1);
+  const page = Math.min(requestedPage, Math.max(totalPages, 1));
+
+  return { page, pageSize, totalPages, offset: (page - 1) * pageSize };
+};
+
 const extraAllowedFields = [
   "id_kategori",
   "id_kustom",
@@ -91,90 +187,8 @@ const Model = {
     `);
     return rows;
   },
-  async getPage({
-    id,
-    kategori,
-    merek,
-    aktif,
-    isReadyStock,
-    nama,
-    tipe,
-    id_kustom,
-    id_perusahaan,
-    customPrice,
-    page = 1,
-    pageSize = 25,
-  } = {}) {
-    const conditions = ["p.tanggal >= ?"];
-    const values = ["2025-01-01"];
-
-    if (id) {
-      conditions.push("p.id = ?");
-      values.push(id);
-    }
-    if (kategori) {
-      conditions.push("p.id_kategori = ?");
-      values.push(kategori);
-    }
-    if (merek) {
-      conditions.push("p.id_merek = ?");
-      values.push(merek);
-    }
-    if (String(tipe ?? "").trim()) {
-      conditions.push("LOWER(TRIM(COALESCE(p.tipe, ''))) = LOWER(TRIM(?))");
-      values.push(String(tipe).trim());
-    }
-    if (aktif === "0" || aktif === "1") {
-      conditions.push("p.aktif = ?");
-      values.push(aktif);
-    }
-    if (isReadyStock === "true" || isReadyStock === "1") {
-      conditions.push("p.stok > 0");
-    }
-
-    if (customPrice === "jual") conditions.push("p.hargajual_custom = 1");
-    if (customPrice === "batas") conditions.push("p.hargabatas_custom = 1");
-    if (customPrice === "either")
-      conditions.push("(p.hargajual_custom = 1 OR p.hargabatas_custom = 1)");
-    if (customPrice === "none")
-      conditions.push("(p.hargajual_custom = 0 AND p.hargabatas_custom = 0)");
-
-    const customId = String(id_kustom ?? "").trim();
-    if (customId) {
-      conditions.push("LOWER(COALESCE(p.id_kustom, '')) LIKE ?");
-      values.push(`%${customId.toLowerCase()}%`);
-    }
-
-    const searchTerms = String(nama ?? "")
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, " ")
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
-    if (searchTerms.length > 0) {
-      const searchColumns = [
-        "p.nama",
-        "m.nama",
-        "mv.nama",
-        "p.tipe",
-        "p.keterangan",
-        "p.id_kustom",
-      ];
-      conditions.push(
-        `(${searchTerms
-          .flatMap(() =>
-            searchColumns.map(
-              (column) => `LOWER(COALESCE(${column}, '')) LIKE ?`,
-            ),
-          )
-          .join(" OR ")})`,
-      );
-      values.push(
-        ...searchTerms.flatMap((term) => searchColumns.map(() => `%${term}%`)),
-      );
-    }
-
-    const where = `WHERE ${conditions.join(" AND ")}`;
+  async getPageCandidates(filters = {}) {
+    const { where, values } = buildPageFilter(filters);
     const [countRows] = await db.execute(
       `SELECT COUNT(*) AS total
        FROM ${TABLE_NAME} p
@@ -184,14 +198,83 @@ const Model = {
       values,
     );
     const total = Number(countRows[0]?.total ?? 0);
-    const normalizedPageSize = Math.min(
-      100,
-      Math.max(1, Number.parseInt(pageSize, 10) || 25),
+    const metadata = getPageMetadata(filters, total);
+    const [candidates] = await db.execute(
+      `SELECT
+         p.id,
+         p.nama,
+         p.id_kustom,
+         p.tipe,
+         p.tanggal,
+         kp.nama AS kategoriproduk,
+         m.nama AS nmerek
+       FROM ${TABLE_NAME} p
+       LEFT JOIN merek m ON m.id = p.id_merek
+       LEFT JOIN vendor mv ON mv.id = p.main_vendor
+       LEFT JOIN kategoriproduk kp ON kp.id = p.id_kategori
+       ${where}
+       ORDER BY p.tanggal DESC, kategoriproduk, p.nama, m.nama, p.id`,
+      values,
     );
-    const totalPages = Math.ceil(total / normalizedPageSize);
-    const requestedPage = Math.max(1, Number.parseInt(page, 10) || 1);
-    const currentPage = Math.min(requestedPage, Math.max(totalPages, 1));
-    const offset = (currentPage - 1) * normalizedPageSize;
+
+    return { candidates, total, ...metadata };
+  },
+  async getPageItems(ids, id_perusahaan = null) {
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => "?").join(", ");
+    const [items] = await db.execute(
+      `SELECT
+         p.*,
+         COALESCE(psp.stok, 0) AS stok_perusahaan,
+         COALESCE((
+           SELECT SUM(loan.jumlah - COALESCE(returns.jumlah_dikembalikan, 0))
+           FROM produkpinjaman loan
+           LEFT JOIN (
+             SELECT id_produkpinjaman, SUM(jumlah) AS jumlah_dikembalikan
+             FROM produkpinjamanpengembalian
+             GROUP BY id_produkpinjaman
+           ) returns ON returns.id_produkpinjaman = loan.id
+           WHERE loan.id_produk = p.id
+             AND loan.id_perusahaan_pemberi = ?
+         ), 0) AS stok_dipinjam,
+         kp.nama AS kategoriproduk,
+         m.nama AS nmerek,
+         v.nama AS nvendor,
+         mv.nama AS nmain_vendor,
+         (SELECT COUNT(DISTINCT kpy.id_proyek)
+            FROM keranjangproyek kpy WHERE kpy.id_produk = p.id) AS nkeranjangproyek,
+         (SELECT COUNT(*) FROM produkmasuk pm WHERE pm.id_produk = p.id) AS nprodukmasuk,
+         (SELECT COUNT(*) FROM pengeluaranproyek pp WHERE pp.id_produk = p.id) AS npengeluaranproyek
+       FROM ${TABLE_NAME} p
+       LEFT JOIN merek m ON m.id = p.id_merek
+       LEFT JOIN vendor v ON v.id = p.id_vendor
+       LEFT JOIN vendor mv ON mv.id = p.main_vendor
+       LEFT JOIN kategoriproduk kp ON kp.id = p.id_kategori
+       LEFT JOIN produkstokperusahaan psp
+         ON psp.id_produk = p.id AND psp.id_perusahaan = ?
+       WHERE p.id IN (${placeholders})`,
+      [id_perusahaan, id_perusahaan, ...ids],
+    );
+    return items;
+  },
+  async getPage(filters = {}) {
+    const {
+      id_perusahaan,
+    } = filters;
+    const { where, values } = buildPageFilter(filters);
+    const [countRows] = await db.execute(
+      `SELECT COUNT(*) AS total
+       FROM ${TABLE_NAME} p
+       LEFT JOIN merek m ON m.id = p.id_merek
+       LEFT JOIN vendor mv ON mv.id = p.main_vendor
+       ${where}`,
+      values,
+    );
+    const total = Number(countRows[0]?.total ?? 0);
+    const { page, pageSize, totalPages, offset } = getPageMetadata(
+      filters,
+      total,
+    );
 
     const [items] = await db.execute(
       `SELECT
@@ -230,7 +313,7 @@ const Model = {
         id_perusahaan ?? null,
         id_perusahaan ?? null,
         ...values,
-        normalizedPageSize,
+        pageSize,
         offset,
       ],
     );
@@ -238,8 +321,8 @@ const Model = {
     return {
       items,
       total,
-      page: currentPage,
-      pageSize: normalizedPageSize,
+      page,
+      pageSize,
       totalPages,
     };
   },
@@ -283,3 +366,4 @@ const Model = {
 };
 
 export default Model;
+export { buildPageFilter };
