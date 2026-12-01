@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import db from "../../config/knex.js";
-import { buildTargetSalesAchievementQuery } from "./target-sales.model.js";
+import {
+  buildTargetSalesAchievementQuery,
+  buildTargetSalesPeriodStartExpression,
+} from "./target-sales.model.js";
+
+test("weekly target-sales grouping starts on Sunday", () => {
+  const expression = buildTargetSalesPeriodStartExpression(
+    "target.tanggal",
+    "week",
+  ).toSQL();
+
+  assert.match(expression.sql, /DAYOFWEEK.*- 1\) DAY/i);
+  assert.doesNotMatch(expression.sql, /WEEKDAY/);
+});
 
 test("Omset achievement query uses completed deal penawaran values", () => {
   const query = buildTargetSalesAchievementQuery(db, {

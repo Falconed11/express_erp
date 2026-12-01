@@ -184,8 +184,8 @@ test("Manager summary can group independently by employee and period", async () 
           {
             id_karyawan: 12,
             nama_karyawan: "A",
-            period_start: "2026-11-02",
-            period_end: "2026-11-08",
+            period_start: "2026-11-01",
+            period_end: "2026-11-07",
             total: 60,
             achieved: 40,
             remaining: 20,
@@ -210,7 +210,7 @@ test("Manager summary can group independently by employee and period", async () 
     groupPeriod: "week",
   });
   assert.equal(result.groups[0].nama_karyawan, "A");
-  assert.equal(result.groups[0].period_start, "2026-11-02");
+  assert.equal(result.groups[0].period_start, "2026-11-01");
 });
 
 for (const groupBy of ["week", "month"]) {

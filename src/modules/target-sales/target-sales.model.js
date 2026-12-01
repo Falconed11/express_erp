@@ -1,5 +1,13 @@
 import db from "../../config/knex.js";
 
+export const buildTargetSalesPeriodStartExpression = (dateColumn, groupBy) =>
+  groupBy === "week"
+    ? db.raw(
+        "DATE_FORMAT(DATE_SUB(??, INTERVAL (DAYOFWEEK(??) - 1) DAY), '%Y-%m-%d') AS period_start",
+        [dateColumn, dateColumn],
+      )
+    : db.raw("DATE_FORMAT(??, '%Y-%m-01') AS period_start", [dateColumn]);
+
 export const buildTargetSalesAchievementQuery = (
   database,
   { isVisitTarget, from, to, idKaryawan },
@@ -112,13 +120,6 @@ export const createTargetSalesModel = (tableName, { isVisitTarget }) => {
       idKaryawan,
     });
   };
-  const buildPeriodStartExpression = (dateColumn, groupBy) =>
-    groupBy === "week"
-      ? db.raw(
-          "DATE_FORMAT(DATE_SUB(??, INTERVAL WEEKDAY(??) DAY), '%Y-%m-%d') AS period_start",
-          [dateColumn, dateColumn],
-        )
-      : db.raw("DATE_FORMAT(??, '%Y-%m-01') AS period_start", [dateColumn]);
   const getPeriodEnd = (periodStart, groupBy) => {
     const periodEndDate = new Date(`${periodStart}T00:00:00.000Z`);
     if (groupBy === "week") {
@@ -194,7 +195,7 @@ export const createTargetSalesModel = (tableName, { isVisitTarget }) => {
         .select("target.id_karyawan", "employee.nama AS nama_karyawan");
       if (groupPeriod) {
         targetQuery.select(
-          buildPeriodStartExpression("target.tanggal", groupPeriod),
+          buildTargetSalesPeriodStartExpression("target.tanggal", groupPeriod),
         );
         targetGroupingColumns.push("period_start");
       }
@@ -208,7 +209,7 @@ export const createTargetSalesModel = (tableName, { isVisitTarget }) => {
       }).select(achievementIdColumn, "employee.nama AS nama_karyawan");
       if (groupPeriod) {
         achievementQuery.select(
-          buildPeriodStartExpression(
+          buildTargetSalesPeriodStartExpression(
             isVisitTarget ? "activity.tanggal" : "project.tanggal",
             groupPeriod,
           ),
@@ -282,7 +283,7 @@ export const createTargetSalesModel = (tableName, { isVisitTarget }) => {
         ? "activity.tanggal"
         : "project.tanggal";
       const targetQuery = buildQuery({ from, to, idKaryawan })
-        .select(buildPeriodStartExpression("target.tanggal", groupBy))
+        .select(buildTargetSalesPeriodStartExpression("target.tanggal", groupBy))
         .sum({ total: "target.jumlah" })
         .groupBy("period_start")
         .orderBy("period_start");
@@ -291,7 +292,9 @@ export const createTargetSalesModel = (tableName, { isVisitTarget }) => {
         to,
         idKaryawan,
       })
-        .select(buildPeriodStartExpression(achievementDateColumn, groupBy))
+        .select(
+          buildTargetSalesPeriodStartExpression(achievementDateColumn, groupBy),
+        )
         .groupBy("period_start")
         .orderBy("period_start");
       const groupedAchievements = isVisitTarget
