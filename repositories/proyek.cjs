@@ -29,6 +29,14 @@ const normalizeCustomInstitutionName = (value) => {
   return value.trim() || null;
 };
 
+const parseShowSelesaiLunas = (value) => {
+  if (value == null) return null;
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === "true" || normalized === "1") return true;
+  if (normalized === "false" || normalized === "0") return false;
+  throw new Error("Filter Tampilkan Selesai Lunas tidak valid.");
+};
+
 const list = async ({
   id,
   id_instansi,
@@ -45,11 +53,14 @@ const list = async ({
   klien,
   search,
   countProgressNoOffer,
+  show_selesai_lunas,
   hide,
   limit,
   offset,
 }) => {
   const isPagination = limit != null && offset != null;
+  const shouldExcludeSelesaiLunas =
+    parseShowSelesaiLunas(show_selesai_lunas) === false;
   const searchTerms = String(search ?? "")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
@@ -109,6 +120,14 @@ const list = async ({
   ${hide != null ? "and p.hide=?" : ""}
   ${id_perusahaan ? "and pr.id=?" : ""}
   group by p.id
+  ${
+    shouldExcludeSelesaiLunas
+      ? `having not (
+          lower(trim(coalesce(sp.nama, ''))) = 'selesai'
+          and coalesce(sum(pp.nominal), 0) >= coalesce(kp.totalpenawaran, p.nilai, 0)
+        )`
+      : ""
+  }
   order by 
     CASE 
       WHEN p.versi <=0 and jumlahbarangkeluar>0
