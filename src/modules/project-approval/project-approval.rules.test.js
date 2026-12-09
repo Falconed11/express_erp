@@ -4,6 +4,7 @@ import {
   canApprove,
   canCancelApproval,
   getRequiredApprovalLevel,
+  isAllowedApprovalLevelSelection,
   isApprovalSufficient,
 } from "./project-approval.rules.js";
 
@@ -47,6 +48,28 @@ test("owner and super satisfy either threshold while head-sales only satisfies i
   assert.equal(canApprove("owner", "head-sales"), false);
   assert.equal(canApprove("owner", "owner"), true);
   assert.equal(canApprove("owner", "super"), true);
+});
+
+test("only owner can select owner approval when head-sales is the required level", () => {
+  assert.equal(
+    isAllowedApprovalLevelSelection("head-sales", "owner", "owner"),
+    true,
+  );
+  assert.equal(
+    isAllowedApprovalLevelSelection("head-sales", "owner", "super"),
+    false,
+  );
+  assert.equal(
+    isAllowedApprovalLevelSelection("head-sales", "head-sales", "head-sales"),
+    true,
+  );
+});
+
+test("approval selection cannot be lower than the required level", () => {
+  assert.equal(
+    isAllowedApprovalLevelSelection("owner", "head-sales", "owner"),
+    false,
+  );
 });
 
 test("an existing approval is sufficient only at or above the required level", () => {

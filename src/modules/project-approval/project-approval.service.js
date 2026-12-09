@@ -46,11 +46,20 @@ export const getStatus = async ({ id_proyek, versi }, user) => {
   return addPermission(status, user);
 };
 
-export const approve = async ({ id_proyek, versi }, user) => {
+export const approve = async (
+  { id_proyek, versi, approval_level },
+  user,
+) => {
   const idProyek = parsePositiveInteger(id_proyek, "ID proyek");
   const offerVersion = parsePositiveInteger(versi, "Versi penawaran");
   return addPermission(
-    await approveProjectOffer(idProyek, offerVersion, user, canApprove),
+    await approveProjectOffer(
+      idProyek,
+      offerVersion,
+      user,
+      canApprove,
+      approval_level,
+    ),
     user,
   );
 };

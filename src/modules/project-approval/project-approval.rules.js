@@ -38,6 +38,16 @@ export const isApprovalSufficient = (requiredLevel, approvedLevel) => {
 export const canApprove = (requiredLevel, role) =>
   (APPROVAL_RANK[role] ?? 0) >= (APPROVAL_RANK[requiredLevel] ?? Infinity);
 
+export const isAllowedApprovalLevelSelection = (
+  requiredLevel,
+  selectedLevel,
+  role,
+) =>
+  selectedLevel === requiredLevel ||
+  (requiredLevel === "head-sales" &&
+    selectedLevel === "owner" &&
+    role === "owner");
+
 export const canCancelApproval = (approval, user) => {
   if (approval?.approvedLevel === "owner") {
     return user?.peran === "super";

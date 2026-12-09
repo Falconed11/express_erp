@@ -1,6 +1,7 @@
 import db from "../../config/db.js";
 import {
   getRequiredApprovalLevel,
+  isAllowedApprovalLevelSelection,
   isApprovalSufficient,
 } from "./project-approval.rules.js";
 
@@ -65,6 +66,7 @@ export const approveProjectOffer = async (
   versi,
   user,
   canApprove,
+  requestedLevel,
 ) => {
   const conn = await db.getConnection();
   try {
@@ -76,9 +78,17 @@ export const approveProjectOffer = async (
       await conn.commit();
       return status;
     }
-    if (!canApprove(requiredLevel, user.peran)) {
+    const approvalLevel = requestedLevel ?? requiredLevel;
+    if (
+      !isAllowedApprovalLevelSelection(
+        requiredLevel,
+        approvalLevel,
+        user.peran,
+      ) ||
+      !canApprove(approvalLevel, user.peran)
+    ) {
       const error = new Error(
-        requiredLevel === "owner"
+        approvalLevel === "owner"
           ? "Persetujuan owner atau super diperlukan untuk harga di bawah harga batas."
           : "Persetujuan head-sales atau lebih tinggi diperlukan untuk harga di bawah harga jual.",
       );
@@ -109,7 +119,7 @@ export const approveProjectOffer = async (
       [
         idProyek,
         versi,
-        requiredLevel,
+        approvalLevel,
         user.id_karyawan,
         user.peran,
         user.id_karyawan,
