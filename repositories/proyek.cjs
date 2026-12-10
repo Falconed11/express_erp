@@ -183,8 +183,13 @@ const create = async ({
   id_po = "",
   instansi,
   swasta,
+  id_jenisinstansi = null,
+  id_golonganinstansi = null,
   kota,
   alamat,
+  created_by,
+  verified = 0,
+  updated_by,
   lastuser,
 }) => {
   try {
@@ -193,8 +198,13 @@ const create = async ({
         const customerInsertId = await customerCreate({
           nama: instansi,
           swasta,
+          id_jenisinstansi,
+          id_golonganinstansi,
           kota,
           alamat,
+          created_by,
+          verified,
+          updated_by,
           lastuser,
           conn,
         });
@@ -278,12 +288,17 @@ const update = async ({
   id_instansi,
   instansi,
   swasta,
+  id_jenisinstansi,
+  id_golonganinstansi,
   kota,
   alamat,
   lastuser,
+  verified = 0,
   id_statusproyek,
   tanggal,
   user,
+  created_by,
+  updated_by,
   ...rest
 }) => {
   if (!id) return new Error("Id harus diisi!");
@@ -345,8 +360,13 @@ const update = async ({
         const customerInsertId = await customerCreate({
           nama: instansi,
           swasta,
+          id_jenisinstansi,
+          id_golonganinstansi,
           kota,
           alamat,
+          created_by,
+          verified,
+          updated_by,
           lastuser,
           conn,
         });

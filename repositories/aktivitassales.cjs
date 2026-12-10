@@ -104,6 +104,7 @@ const create = async ({
   tindakanselanjutnya = "",
   instansi = null,
   created_by = null,
+  verified = 0,
   ...rest
 }) => {
   try {
@@ -120,7 +121,15 @@ const create = async ({
         throw new Error("Jenis aktivitas tidak ditemukan atau tidak aktif.");
       const sql = `insert into ${table} (id_karyawan, id_proyek, id_instansi, id_jenis_aktivitas, tanggal, pic, jabatan, kontak, email, catatan, output, tindakanselanjutnya, created_by, updated_by) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
       if (!id_instansi && instansi) {
-        id_instansi = await insertInstansi({ ...rest, nama: instansi, conn });
+        id_instansi = await insertInstansi({
+          ...rest,
+          nama: instansi,
+          created_by,
+          verified,
+          updated_by: created_by,
+          lastuser: created_by,
+          conn,
+        });
       }
       const values = [
         id_karyawan,

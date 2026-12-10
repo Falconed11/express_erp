@@ -343,16 +343,38 @@ app.delete("/api/test", async (req, res) => {
     .catch((e) => res.status(400).json({ message: e.message }));
 });
 
+const rejectUnauthorizedVerification = (req, res) => {
+  const { verified } = req.body;
+  if (
+    verified !== undefined &&
+    ![true, 1, "1", false, 0, "0"].includes(verified)
+  ) {
+    res.status(400).json({ message: "Status verifikasi tidak valid." });
+    return true;
+  }
+  if (customer.canSetVerifiedOnCreate(req.user?.peran, req.body.verified)) {
+    return false;
+  }
+  res.status(403).json({
+    message: "Hanya owner atau super yang dapat membuat instansi terverifikasi.",
+  });
+  return true;
+};
+const verifiedForCreate = (req) =>
+  customer.verifiedForCreator(req.user?.peran, req.body.verified);
+
 // aktivitassales
 app.get("/api/aktivitassales", async (req, res) => {
   const list = aktivitassales.list(req.query);
   res.json(await list);
 });
 app.post("/api/aktivitassales", async (req, res) => {
+  if (rejectUnauthorizedVerification(req, res)) return;
   const _result = await aktivitassales
     .create({
       ...req.body,
       created_by: req.user?.id_karyawan ?? null,
+      verified: verifiedForCreate(req),
     })
     .then((_result) => res.json({ message: "Data berhasil ditambahkan" }))
     .catch((e) => res.status(400).json({ message: e.message }));
@@ -478,49 +500,80 @@ app.delete("/api/bank", async (req, res) => {
 });
 
 // customer
-const canManageCustomer = (req) => req.user?.peran !== "sales";
 const canManageActiveStatus = (req) =>
-  ["owner", "super"].includes(req.user?.peran);
+  customer.canManageVerified(req.user?.peran);
 app.get("/api/customer", async (req, res) => {
-  if (
-    ([true, 1, "1"].includes(req.query.includeInactive) ||
-      [false, 0, "0"].includes(req.query.aktif)) &&
-    !canManageActiveStatus(req)
-  ) {
+  const requestsInactive =
+    [true, 1, "1"].includes(req.query.includeInactive) ||
+    [false, 0, "0"].includes(req.query.aktif);
+  if (requestsInactive && !customer.canViewInactive(req.user?.peran)) {
     return res.status(403).json({ message: "Akses data non aktif ditolak." });
   }
   const list = customer.list(req.query);
   res.json(await list);
 });
 app.post("/api/customer", async (req, res) => {
-  if (!canManageCustomer(req)) {
-    return res.status(403).json({
-      success: false,
-      message: "Sales tidak memiliki izin untuk menambah customer.",
-    });
-  }
+  if (rejectUnauthorizedVerification(req, res)) return;
+  const actorId = req.user?.id_karyawan ?? null;
   const _result = await customer
-    .create(req.body)
+    .create({
+      ...req.body,
+      created_by: actorId,
+      verified: verifiedForCreate(req),
+      updated_by: actorId,
+      lastuser: actorId,
+    })
     .then((_result) => res.json({ message: "customer berhasil ditambahkan" }))
     .catch((e) => res.status(400).json({ message: e.message }));
 });
 app.put("/api/customer", async (req, res) => {
-  if (req.body.aktif !== undefined && !canManageActiveStatus(req)) {
+  const isSales = req.user?.peran === "sales";
+  if (req.body.verified !== undefined && !canManageActiveStatus(req)) {
+    return res.status(403).json({
+      success: false,
+      message: "Hanya owner atau super yang dapat mengubah status verifikasi instansi.",
+    });
+  }
+  if (
+    req.body.aktif !== undefined &&
+    !canManageActiveStatus(req) &&
+    !isSales
+  ) {
     return res.status(403).json({
       success: false,
       message: "Hanya owner atau super yang dapat mengubah status instansi.",
     });
   }
-  if (!canManageCustomer(req)) {
+  const actorId = req.user?.id_karyawan ?? null;
+  if (isSales && actorId == null) {
     return res.status(403).json({
-      success: false,
-      message: "Sales tidak memiliki izin untuk mengedit customer.",
+      message: "Akun Sales tidak memiliki identitas karyawan yang valid.",
     });
   }
-  const _result = await customer
-    .update(req.body)
-    .then((_result) => res.json({ message: "customer berhasil diubah" }))
-    .catch((e) => res.status(400).json({ message: e.message }));
+  const id = Number(req.body.id);
+  if (isSales && (!Number.isInteger(id) || id < 1)) {
+    return res.status(400).json({ message: "Id instansi wajib diisi." });
+  }
+  try {
+    const result = await customer.update({
+      ...req.body,
+      lastuser: undefined,
+      updated_by: actorId,
+      salesOwnerId: isSales ? actorId : undefined,
+    });
+    if (isSales && result.affectedRows === 0) {
+      const [instansi] = await customer.list({ id });
+      if (!customer.canSalesEditUnverified(instansi, actorId)) {
+        return res.status(403).json({
+          message:
+            "Sales hanya dapat mengubah instansi milik mereka yang belum terverifikasi.",
+        });
+      }
+    }
+    res.json({ message: "customer berhasil diubah" });
+  } catch (e) {
+    res.status(400).json({ message: e.message });
+  }
 });
 app.put("/api/customer/deactivate-all", async (req, res) => {
   if (!canManageActiveStatus(req)) {
@@ -565,8 +618,15 @@ app.get("/api/sumpenawaran", async (req, res) => {
   res.json(await list);
 });
 app.post("/api/proyek", async (req, res) => {
+  if (rejectUnauthorizedVerification(req, res)) return;
   const _result = await proyek
-    .create(req.body)
+    .create({
+      ...req.body,
+      verified: verifiedForCreate(req),
+      created_by: req.user?.id_karyawan ?? null,
+      updated_by: req.user?.id_karyawan ?? null,
+      lastuser: req.user?.id_karyawan ?? null,
+    })
     .then((result) =>
       res.json({
         message: "Proyek berhasil ditambahkan",
@@ -576,8 +636,16 @@ app.post("/api/proyek", async (req, res) => {
     .catch((e) => res.status(400).json({ message: e.message }));
 });
 app.put("/api/proyek", async (req, res) => {
+  if (rejectUnauthorizedVerification(req, res)) return;
   const _result = await proyek
-    .update({ ...req.body, user: req.user })
+    .update({
+      ...req.body,
+      verified: verifiedForCreate(req),
+      user: req.user,
+      created_by: req.user?.id_karyawan ?? null,
+      updated_by: req.user?.id_karyawan ?? null,
+      lastuser: req.user?.id_karyawan ?? null,
+    })
     .then((_result) => res.json({ message: "Proyek berhasil diubah" }))
     .catch((e) => res.status(e.statusCode || 400).json({ message: e.message }));
 });
@@ -1302,8 +1370,15 @@ app.get("/api/exportpenawaran", async (req, res) => {
     .catch((e) => res.status(400).json({ message: e.message }));
 });
 app.post("/api/proyek", async (req, res) => {
+  if (rejectUnauthorizedVerification(req, res)) return;
   const _result = await proyek
-    .create(req.body)
+    .create({
+      ...req.body,
+      verified: verifiedForCreate(req),
+      created_by: req.user?.id_karyawan ?? null,
+      updated_by: req.user?.id_karyawan ?? null,
+      lastuser: req.user?.id_karyawan ?? null,
+    })
     .then((result) =>
       res.json({
         message: "Proyek berhasil ditambahkan",
@@ -1313,8 +1388,16 @@ app.post("/api/proyek", async (req, res) => {
     .catch((e) => res.status(400).json({ message: e.message }));
 });
 app.put("/api/proyek", async (req, res) => {
+  if (rejectUnauthorizedVerification(req, res)) return;
   const _result = await proyek
-    .update({ ...req.body, user: req.user })
+    .update({
+      ...req.body,
+      verified: verifiedForCreate(req),
+      user: req.user,
+      created_by: req.user?.id_karyawan ?? null,
+      updated_by: req.user?.id_karyawan ?? null,
+      lastuser: req.user?.id_karyawan ?? null,
+    })
     .then((_result) => res.json({ message: "Proyek berhasil diubah" }))
     .catch((e) => res.status(e.statusCode || 400).json({ message: e.message }));
 });

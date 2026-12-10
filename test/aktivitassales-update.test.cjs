@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { pool } = require("../repositories/db.2.0.0.cjs");
-const { update } = require("../repositories/aktivitassales.cjs");
+const { create, update } = require("../repositories/aktivitassales.cjs");
 
 const withPoolExecute = async (execute, run) => {
   const originalExecute = pool.execute;
@@ -22,6 +22,48 @@ const withNow = async (timestamp, run) => {
     Date.now = originalNow;
   }
 };
+
+test("new institutions created with sales activities retain their creator", async (t) => {
+  const statements = [];
+  const connection = {
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async execute(sql, values = []) {
+      statements.push({ sql, values });
+      if (sql.startsWith("SELECT id FROM jenis_aktivitas_sales")) {
+        return [[{ id: 1 }]];
+      }
+      if (sql.startsWith("insert into instansi")) {
+        return [{ insertId: 31 }];
+      }
+      return [{ insertId: 42 }];
+    },
+  };
+  const originalGetConnection = pool.getConnection;
+  pool.getConnection = async () => connection;
+  t.after(() => {
+    pool.getConnection = originalGetConnection;
+  });
+
+  const result = await create({
+    id_karyawan: 12,
+    id_jenis_aktivitas: 1,
+    instansi: "New Institution",
+    swasta: "1",
+    kota: "Jakarta",
+    created_by: 12,
+    verified: 1,
+  });
+
+  const institutionInsert = statements.find(({ sql }) =>
+    sql.startsWith("insert into instansi"),
+  );
+  assert.ok(institutionInsert);
+  assert.deepEqual(institutionInsert.values.slice(-4), [12, 12, 12, 1]);
+  assert.equal(result.insertIdInstansi, 31);
+});
 
 test("completion edits are rejected before 16:00 WIB on the visit date", async () => {
   const editFrom = Date.parse("2026-11-24T09:00:00.000Z");
