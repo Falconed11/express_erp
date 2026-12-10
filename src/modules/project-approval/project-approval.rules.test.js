@@ -4,8 +4,10 @@ import {
   canApprove,
   canCancelApproval,
   getRequiredApprovalLevel,
+  getRequiredApprovalLevelWithDiscounts,
   isAllowedApprovalLevelSelection,
   isApprovalSufficient,
+  summarizeDiscountedPriceRows,
 } from "./project-approval.rules.js";
 
 test("hargabatas breach requires owner approval even when hargajual is also breached", () => {
@@ -38,6 +40,130 @@ test("missing thresholds and prices do not require approval", () => {
       { harga: "invalid", hargajual: 1, hargabatas: null },
     ]),
     null,
+  );
+});
+
+test("discounted section below hargajual requires head-sales approval", () => {
+  const rows = summarizeDiscountedPriceRows([
+    {
+      instalasi: 0,
+      item_quantity: 1,
+      harga: 950,
+      hargajual: 1000,
+      hargabatas: 900,
+      hargamodal: 700,
+    },
+  ]);
+  assert.equal(
+    getRequiredApprovalLevelWithDiscounts(
+      [],
+      [{ instalasi: 0, discount: 50 }],
+      rows,
+    ),
+    "head-sales",
+  );
+});
+
+test("discounted section below hargabatas requires owner approval", () => {
+  const rows = summarizeDiscountedPriceRows([
+    {
+      instalasi: 0,
+      item_quantity: 1,
+      harga: 1000,
+      hargajual: 1000,
+      hargabatas: 900,
+      hargamodal: 700,
+    },
+  ]);
+  assert.equal(
+    getRequiredApprovalLevelWithDiscounts(
+      [],
+      [{ instalasi: 0, discount: 150 }],
+      rows,
+    ),
+    "owner",
+  );
+});
+
+test("discounted section below modal cost requires owner even above hargabatas", () => {
+  const rows = summarizeDiscountedPriceRows([
+    {
+      instalasi: 1,
+      item_quantity: 1,
+      harga: 1000,
+      hargajual: 1200,
+      hargabatas: 800,
+      hargamodal: 950,
+    },
+  ]);
+  assert.equal(
+    getRequiredApprovalLevelWithDiscounts(
+      [],
+      [{ instalasi: 1, discount: 100 }],
+      rows,
+    ),
+    "owner",
+  );
+});
+
+test("discounted composite totals include parent and component quantities once", () => {
+  const totals = summarizeDiscountedPriceRows([
+    {
+      instalasi: 0,
+      item_quantity: 2,
+      composite_quantity: 1,
+      harga: 100,
+      hargajual: 120,
+      hargabatas: 90,
+      hargamodal: 80,
+    },
+    {
+      instalasi: 0,
+      item_quantity: 3,
+      composite_quantity: 2,
+      harga: 20,
+      hargajual: 30,
+      hargabatas: 25,
+      hargamodal: 20,
+    },
+    {
+      instalasi: 0,
+      item_quantity: 1,
+      composite_quantity: 2,
+      harga: 50,
+      hargajual: 60,
+      hargabatas: 40,
+      hargamodal: 50,
+    },
+  ]);
+
+  assert.deepEqual(totals, [
+    {
+      instalasi: 0,
+      quoteTotal: 420,
+      saleReferenceTotal: 540,
+      boundaryReferenceTotal: 410,
+      modalCostTotal: 380,
+    },
+  ]);
+  assert.equal(
+    getRequiredApprovalLevelWithDiscounts(
+      [],
+      [{ instalasi: 0, discount: 50 }],
+      totals,
+    ),
+    "owner",
+  );
+});
+
+test("offers without a recap discount keep the existing item approval rule", () => {
+  assert.equal(
+    getRequiredApprovalLevelWithDiscounts(
+      [{ harga: 95, hargajual: 100, hargabatas: 90, instalasi: 1 }],
+      [],
+      [],
+    ),
+    "head-sales",
   );
 });
 

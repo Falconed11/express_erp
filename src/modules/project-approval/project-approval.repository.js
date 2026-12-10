@@ -1,19 +1,120 @@
 import db from "../../config/db.js";
 import {
-  getRequiredApprovalLevel,
+  getRequiredApprovalLevelWithDiscounts,
   isAllowedApprovalLevelSelection,
   isApprovalSufficient,
+  summarizeDiscountedPriceRows,
 } from "./project-approval.rules.js";
 
 const getPriceRows = async (executor, idProyek, versi, lock = false) => {
   const [rows] = await executor.execute(
-    `SELECT kp.harga, kp.hargakustom, p.hargajual, p.hargabatas
+    `SELECT kp.harga, kp.hargakustom, p.hargajual, p.hargabatas, kp.instalasi
      FROM keranjangproyek kp
      LEFT JOIN produk p ON p.id = kp.id_produk
      WHERE kp.id_proyek = ? AND kp.versi = ?${lock ? " FOR UPDATE" : ""}`,
     [idProyek, versi],
   );
   return rows;
+};
+
+const getRecapDiscounts = async (executor, idProyek, versi, lock = false) => {
+  const [rows] = await executor.execute(
+    `SELECT diskon, diskoninstalasi
+     FROM rekapitulasiproyek
+     WHERE id_proyek = ? AND versi = ?
+     LIMIT 1${lock ? " FOR UPDATE" : ""}`,
+    [idProyek, versi],
+  );
+  const recap = rows[0];
+  return [
+    { instalasi: 0, discount: Number(recap?.diskon) || 0 },
+    { instalasi: 1, discount: Number(recap?.diskoninstalasi) || 0 },
+  ].filter(({ discount }) => discount > 0);
+};
+
+const lockCompositeRows = async (executor, idProyek, versi) => {
+  await executor.execute(
+    `SELECT id
+     FROM keranjangproyek_composite
+     WHERE id_proyek = ? AND versi = ?
+     FOR UPDATE`,
+    [idProyek, versi],
+  );
+  await executor.execute(
+    `SELECT component.id
+     FROM keranjangproyek_composite_item component
+     JOIN keranjangproyek_composite composite
+       ON composite.id = component.id_composite
+     WHERE composite.id_proyek = ? AND composite.versi = ?
+     FOR UPDATE`,
+    [idProyek, versi],
+  );
+};
+
+const getDiscountedPriceRows = async (executor, idProyek, versi) => {
+  const [rows] = await executor.execute(
+    `SELECT price_rows.instalasi, price_rows.item_quantity,
+            price_rows.composite_quantity, price_rows.harga,
+            price_rows.hargakustom, price_rows.hargajual,
+            price_rows.hargabatas, price_rows.hargamodal
+     FROM (
+       SELECT kp.instalasi, kp.jumlah AS item_quantity,
+              1 AS composite_quantity, kp.harga, kp.hargakustom,
+              p.hargajual, p.hargabatas, kp.hargamodal
+       FROM keranjangproyek kp
+       LEFT JOIN keranjangproyek_composite_item component
+         ON component.id_keranjangproyek = kp.id
+       LEFT JOIN produk p ON p.id = kp.id_produk
+       WHERE kp.id_proyek = ? AND kp.versi = ?
+         AND component.id IS NULL
+
+       UNION ALL
+
+       SELECT composite.instalasi, kp.jumlah AS item_quantity,
+              composite.jumlah AS composite_quantity, kp.harga,
+              kp.hargakustom, p.hargajual, p.hargabatas, kp.hargamodal
+       FROM keranjangproyek_composite composite
+       JOIN keranjangproyek_composite_item component
+         ON component.id_composite = composite.id
+       JOIN keranjangproyek kp
+         ON kp.id = component.id_keranjangproyek
+         AND kp.id_proyek = composite.id_proyek
+         AND kp.versi = composite.versi
+         AND kp.instalasi = composite.instalasi
+       LEFT JOIN produk p ON p.id = kp.id_produk
+       WHERE composite.id_proyek = ? AND composite.versi = ?
+     ) price_rows`,
+    [idProyek, versi, idProyek, versi],
+  );
+  return rows;
+};
+
+const getRequiredApprovalLevelForOffer = async (
+  executor,
+  idProyek,
+  versi,
+  lock = false,
+) => {
+  const [priceRows, discountedSections] = await Promise.all([
+    getPriceRows(executor, idProyek, versi, lock),
+    getRecapDiscounts(executor, idProyek, versi, lock),
+  ]);
+  if (discountedSections.length === 0) {
+    return getRequiredApprovalLevelWithDiscounts(priceRows);
+  }
+
+  if (lock) await lockCompositeRows(executor, idProyek, versi);
+  const discountedPriceRows = await getDiscountedPriceRows(
+    executor,
+    idProyek,
+    versi,
+  );
+  const discountedTotals = summarizeDiscountedPriceRows(discountedPriceRows);
+  return getRequiredApprovalLevelWithDiscounts(
+    priceRows,
+    discountedSections,
+    discountedTotals,
+  );
 };
 
 const getSavedApproval = async (executor, idProyek, versi, lock = false) => {
@@ -28,8 +129,11 @@ const getSavedApproval = async (executor, idProyek, versi, lock = false) => {
 };
 
 const createStatus = async (executor, idProyek, versi) => {
-  const priceRows = await getPriceRows(executor, idProyek, versi);
-  const requiredLevel = getRequiredApprovalLevel(priceRows);
+  const requiredLevel = await getRequiredApprovalLevelForOffer(
+    executor,
+    idProyek,
+    versi,
+  );
   const savedApproval = await getSavedApproval(executor, idProyek, versi);
   const approvedLevel = savedApproval?.approved_level ?? null;
   return {
@@ -71,8 +175,12 @@ export const approveProjectOffer = async (
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
-    const priceRows = await getPriceRows(conn, idProyek, versi, true);
-    const requiredLevel = getRequiredApprovalLevel(priceRows);
+    const requiredLevel = await getRequiredApprovalLevelForOffer(
+      conn,
+      idProyek,
+      versi,
+      true,
+    );
     if (!requiredLevel) {
       const status = await createStatus(conn, idProyek, versi);
       await conn.commit();
@@ -89,7 +197,7 @@ export const approveProjectOffer = async (
     ) {
       const error = new Error(
         approvalLevel === "owner"
-          ? "Persetujuan owner atau super diperlukan untuk harga di bawah harga batas."
+          ? "Persetujuan owner atau super diperlukan untuk harga di bawah harga batas atau modal."
           : "Persetujuan head-sales atau lebih tinggi diperlukan untuk harga di bawah harga jual.",
       );
       error.statusCode = 403;
