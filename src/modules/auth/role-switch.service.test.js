@@ -65,19 +65,22 @@ test("rejects sessions without the signed super-switch capability", async () => 
 });
 
 const createCompanyService = ({
-  accountRole = "super",
   companies = [{ id: 3, nama: "Company Three" }],
 } = {}) =>
   createCompanySwitchService({
     secret,
-    getAccountRoleById: async () => accountRole,
     getCompanyOptions: async () => companies,
     getCompanyById: async (id) =>
       companies.find((company) => company.id === id),
   });
 
-test("switches company without changing saved role or user identity", async () => {
-  const user = createUser({ peran: "admin", id_perusahaan: 1 });
+test("allows non-super users to switch company without granting role switching", async () => {
+  const user = createUser({
+    username: "employee",
+    peran: "user",
+    id_perusahaan: 1,
+    can_switch_role: false,
+  });
   const service = createCompanyService();
 
   const { token } = await service.switchCompany({
@@ -90,17 +93,8 @@ test("switches company without changing saved role or user identity", async () =
   assert.equal(switchedUser.username, user.username);
   assert.equal(switchedUser.peran, user.peran);
   assert.equal(switchedUser.id_perusahaan, 3);
-  assert.equal(switchedUser.can_switch_role, true);
+  assert.equal(switchedUser.can_switch_role, false);
   assert.equal(switchedUser.exp, user.exp);
-});
-
-test("rejects a company switch when the saved account is no longer super", async () => {
-  const service = createCompanyService({ accountRole: "admin" });
-
-  await assert.rejects(
-    service.switchCompany({ user: createUser(), id_perusahaan: 3 }),
-    { statusCode: 403 },
-  );
 });
 
 test("rejects nonexistent companies and invalid company identifiers", async () => {
@@ -116,19 +110,22 @@ test("rejects nonexistent companies and invalid company identifiers", async () =
   );
 });
 
-test("lists companies only for a verified super session", async () => {
+test("lists companies for any authenticated user", async () => {
   const companies = [{ id: 3, nama: "Company Three" }];
   const service = createCompanyService({ companies });
+  const user = createUser({
+    username: "employee",
+    peran: "user",
+    can_switch_role: false,
+  });
 
-  assert.deepEqual(
-    await service.listCompanies({ user: createUser() }),
-    companies,
-  );
+  assert.deepEqual(await service.listCompanies({ user }), companies);
+  await assert.rejects(service.listCompanies({ user: null }), {
+    statusCode: 401,
+  });
   await assert.rejects(
-    service.listCompanies({
-      user: createUser({ can_switch_role: false }),
-    }),
-    { statusCode: 403 },
+    service.switchCompany({ user: null, id_perusahaan: 3 }),
+    { statusCode: 401 },
   );
 });
 

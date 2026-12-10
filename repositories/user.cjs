@@ -21,6 +21,41 @@ const hashPassword = (password) => {
   });
 };
 
+const normalizeUsername = (username) => {
+  if (typeof username !== "string") {
+    throw new Error("Username wajib diisi");
+  }
+
+  const normalized = username.trim();
+  if (!normalized) throw new Error("Username wajib diisi");
+  if (Array.from(normalized).length > 32) {
+    throw new Error("Username maksimal 32 karakter");
+  }
+
+  return normalized;
+};
+
+const usernameConflictError = () =>
+  Object.assign(new Error("Username sudah digunakan"), {
+    code: "USERNAME_TAKEN",
+  });
+
+const assertUsernameAvailable = async (username, excludedId) => {
+  const sql = `Select id From ${table} Where username=?${
+    excludedId == null ? "" : " and id<>?"
+  } Limit 1`;
+  const values =
+    excludedId == null ? [username] : [username, excludedId];
+  const [rows] = await pool.execute(sql, values);
+
+  if (rows.length > 0) throw usernameConflictError();
+};
+
+const translateUsernameConflict = (error) => {
+  if (error?.code === "ER_DUP_ENTRY") throw usernameConflictError();
+  throw error;
+};
+
 const login = async ({ username, password, id_perusahaan }) => {
   if (!id_perusahaan) throw new Error("Perusahaan wajib dipilih");
   const sql = `Select u.*, p.rank, p.keterangan keteranganperan, k.nama From ${table} u 
@@ -89,12 +124,18 @@ const list = async ({ id = 0, peran = "", rank = "" }) => {
 };
 
 const create = async ({ username, password, peran, id_karyawan = null }) => {
+  username = normalizeUsername(username);
+  await assertUsernameAvailable(username);
   const hash = await hashPassword(password);
   const sql = `insert into ${table} (username, password, peran, id_karyawan) values (?,?,?,?)`;
   const values = [username, hash, peran, id_karyawan];
 
-  const [result] = await pool.execute(sql, values);
-  return result;
+  try {
+    const [result] = await pool.execute(sql, values);
+    return result;
+  } catch (error) {
+    translateUsernameConflict(error);
+  }
 };
 
 const update = async ({
@@ -107,6 +148,9 @@ const update = async ({
   srcperan,
   id_karyawan = null,
 }) => {
+  username = normalizeUsername(username);
+  await assertUsernameAvailable(username, id);
+
   const [rows] = await pool.execute(
     `Select password From ${table} Where id=?`,
     [id],
@@ -125,14 +169,54 @@ const update = async ({
     const newHash = await hashPassword(password);
     const sql = `update ${table} set username=?, password=?, peran=?, id_karyawan=? where id=?`;
     const values = [username, newHash, peran, id_karyawan, id];
-    const [result] = await pool.execute(sql, values);
-    return result;
+    try {
+      const [result] = await pool.execute(sql, values);
+      return result;
+    } catch (error) {
+      translateUsernameConflict(error);
+    }
   }
 
   const sql = `update ${table} set username=?, peran=?, id_karyawan=? where id=?`;
   const values = [username, peran, id_karyawan, id];
-  const [result] = await pool.execute(sql, values);
-  return result;
+  try {
+    const [result] = await pool.execute(sql, values);
+    return result;
+  } catch (error) {
+    translateUsernameConflict(error);
+  }
+};
+
+const changeUsername = async ({ id, username, currentPassword }) => {
+  username = normalizeUsername(username);
+  if (typeof currentPassword !== "string" || !currentPassword) {
+    throw new Error("Password saat ini wajib diisi");
+  }
+
+  const [rows] = await pool.execute(
+    `Select password From ${table} Where id=?`,
+    [id],
+  );
+  if (rows.length === 0) throw new Error("Pengguna tidak ditemukan");
+
+  const passwordMatches = await bcrypt.compare(
+    currentPassword,
+    rows[0].password,
+  );
+  if (!passwordMatches) throw new Error("Password saat ini tidak sesuai");
+
+  await assertUsernameAvailable(username, id);
+
+  try {
+    await pool.execute(`Update ${table} Set username=? Where id=?`, [
+      username,
+      id,
+    ]);
+  } catch (error) {
+    translateUsernameConflict(error);
+  }
+
+  return { username };
 };
 
 const destroy = async ({ id }) => {
@@ -148,4 +232,4 @@ const destroy = async ({ id }) => {
   return result;
 };
 
-module.exports = { list, create, update, destroy, login };
+module.exports = { list, create, update, destroy, login, changeUsername };

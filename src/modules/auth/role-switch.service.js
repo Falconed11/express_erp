@@ -4,9 +4,9 @@ import * as Model from "./role-switch.model.js";
 const createHttpError = (statusCode, message) =>
   Object.assign(new Error(message), { statusCode });
 
-const assertCanSwitchContext = async (user, getAccountRoleById) => {
+const assertCanSwitchRole = async (user, getAccountRoleById) => {
   if (!user?.can_switch_role || !user.id) {
-    throw createHttpError(403, "Hanya akun super yang dapat mengganti konteks");
+    throw createHttpError(403, "Hanya akun super yang dapat mengganti peran");
   }
 
   const accountRole = await getAccountRoleById(user.id);
@@ -23,7 +23,7 @@ export const createRoleSwitchService =
     signToken = jwt.sign,
   } = {}) =>
   async ({ user, peran }) => {
-    await assertCanSwitchContext(user, getAccountRoleById);
+    await assertCanSwitchRole(user, getAccountRoleById);
 
     if (typeof peran !== "string" || !peran.trim()) {
       throw createHttpError(400, "Peran tujuan wajib dipilih");
@@ -46,19 +46,23 @@ export const createRoleSwitchService =
   };
 
 export const createCompanySwitchService = ({
-  getAccountRoleById = Model.getAccountRoleById,
   getCompanyOptions = Model.getCompanyOptions,
   getCompanyById = Model.getCompanyById,
   secret = process.env.JWT_SECRET,
   signToken = jwt.sign,
 } = {}) => ({
   async listCompanies({ user }) {
-    await assertCanSwitchContext(user, getAccountRoleById);
+    if (!user?.id) {
+      throw createHttpError(401, "Autentikasi diperlukan");
+    }
+
     return getCompanyOptions();
   },
 
   async switchCompany({ user, id_perusahaan }) {
-    await assertCanSwitchContext(user, getAccountRoleById);
+    if (!user?.id) {
+      throw createHttpError(401, "Autentikasi diperlukan");
+    }
 
     const companyId = Number(id_perusahaan);
     if (!Number.isSafeInteger(companyId) || companyId <= 0) {
@@ -73,7 +77,6 @@ export const createCompanySwitchService = ({
     const claims = {
       ...user,
       id_perusahaan: companyId,
-      can_switch_role: true,
     };
 
     return { token: signToken(claims, secret) };

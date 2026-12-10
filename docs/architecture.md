@@ -138,6 +138,15 @@ Before issuing a replacement token, the backend checks the signed switch capabil
 
 The same authenticated router provides `GET /api/auth/role-switch/companies` and `POST /api/auth/role-switch/company`. Both require the signed `can_switch_role` capability and recheck that the account's saved role is still `super`. The GET endpoint returns company IDs and names for the selector. The POST body is `{ "id_perusahaan": 3 }`; the backend validates that the company exists and issues a replacement token with only the active company context changed. It preserves the active role, user identity, switch capability, and original token expiration. This is session-only and does not update the user's saved company assignment. Invalid company IDs return `400`, unknown companies `404`, and unauthorized requests `403`.
 
+The authenticated `PUT /api/user/username` endpoint updates only the current
+account after verifying its current password. Usernames are globally unique
+and case-insensitive. Migration
+`20261210130000_enforce_unique_usernames.js` preserves the lowest-ID account
+for each existing duplicate username, renames later duplicates with their
+user ID, then adds a unique index. The endpoint returns a replacement token
+with the updated username while preserving the active session context and
+original expiration.
+
 Role-switch service tests can be run with `node --test src/modules/auth/role-switch.service.test.js`. The general `npm test` script remains a placeholder.
 
 ## File Uploads And Static Assets

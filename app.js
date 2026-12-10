@@ -67,6 +67,7 @@ const _uploadImages = multer({ storage: storageImages });
 
 // utils imports
 import test from "./repositories/test.cjs"; // if still CJS
+import { createUsernameChangeService } from "./src/modules/auth/username-change.service.js";
 import aktivitassales from "./repositories/aktivitassales.cjs";
 import _alat from "./repositories/alat.cjs";
 import _alat2 from "./repositories/alat.2.0.0.cjs";
@@ -1966,6 +1967,26 @@ app.put("/api/user", async (req, res) => {
     .update(req.body)
     .then((_result) => res.json({ message: "user berhasil diubah" }))
     .catch((e) => res.status(400).json({ message: e.message }));
+});
+const changeUsername = createUsernameChangeService({
+  changeUsername: user.changeUsername,
+});
+app.put("/api/user/username", async (req, res) => {
+  try {
+    const result = await changeUsername({
+      user: req.user,
+      username: req.body?.username,
+      currentPassword: req.body?.currentPassword,
+    });
+    res.json({
+      message: "Username berhasil diubah",
+      ...result,
+    });
+  } catch (error) {
+    const statusCode =
+      error.code === "USERNAME_TAKEN" ? 409 : error.statusCode || 400;
+    res.status(statusCode).json({ message: error.message });
+  }
 });
 app.delete("/api/user", async (req, res) => {
   user
