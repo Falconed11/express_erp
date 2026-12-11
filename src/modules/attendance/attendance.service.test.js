@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  createAttendanceService,
+  getJakartaDateTime,
+} from "./attendance.service.js";
+
+const employee = { id: 8, id_karyawan: 12, peran: "sales" };
+const manager = {
+  id: 2,
+  id_karyawan: 3,
+  nama: "Manager",
+  peran: "admin",
+};
+const schedule = {
+  id: 1,
+  effective_from: "2026-12-01",
+  office_start: "09:00:00",
+  office_end: "17:00:00",
+  weekly_holidays: [1, 6],
+};
+
+const createModel = (overrides = {}) => ({
+  getScheduleForDate: async () => schedule,
+  getHoliday: async () => null,
+  getRecordForEmployeeDate: async () => null,
+  createRecord: async (record) => ({ ...record, id: 1 }),
+  checkOut: async () => null,
+  getSettings: async () => ({ schedule }),
+  saveSchedule: async () => {},
+  createHoliday: async (holiday) => ({ id: 2, ...holiday }),
+  updateHoliday: async () => null,
+  removeHoliday: async () => false,
+  listRecords: async () => ({ items: [], total: 0 }),
+  getRecordDate: async () => null,
+  correctRecord: async () => null,
+  getCorrectionHistory: async () => [],
+  ...overrides,
+});
+
+test("Jakarta date and time use the configured timezone", () => {
+  assert.deepEqual(
+    getJakartaDateTime(new Date("2026-12-10T17:15:30.000Z")),
+    { date: "2026-12-11", time: "00:15:30" },
+  );
+});
+
+test("employee status identifies late check-in and missing checkout", async () => {
+  const service = createAttendanceService(
+    createModel({
+      getRecordForEmployeeDate: async () => ({
+        id: 4,
+        attendance_date: "2026-12-11",
+        check_in_at: "2026-12-11 09:30:00",
+        check_out_at: null,
+        office_start_snapshot: "09:00:00",
+        office_end_snapshot: "17:00:00",
+        is_holiday_snapshot: 0,
+      }),
+    }),
+    { now: () => new Date("2026-12-11T03:30:00.000Z") },
+  );
+
+  const result = await service.me(employee);
+  assert.equal(result.status, "late_checked_in");
+  assert.deepEqual(result.warnings, ["late"]);
+
+  const afterHours = createAttendanceService(
+    createModel({
+      getRecordForEmployeeDate: async () => ({
+        id: 4,
+        attendance_date: "2026-12-11",
+        check_in_at: "2026-12-11 09:30:00",
+        check_out_at: null,
+        office_start_snapshot: "09:00:00",
+        office_end_snapshot: "17:00:00",
+        is_holiday_snapshot: 0,
+      }),
+    }),
+    { now: () => new Date("2026-12-11T11:30:00.000Z") },
+  );
+  const afterHoursResult = await afterHours.me(employee);
+  assert.equal(afterHoursResult.status, "checkout_overdue");
+  assert.deepEqual(afterHoursResult.warnings, ["late", "missing_checkout"]);
+});
+
+test("check-in requires captured coordinates and records server Jakarta time", async () => {
+  let inserted;
+  const service = createAttendanceService(
+    createModel({
+      createRecord: async (record) => {
+        inserted = record;
+        return { ...record, id: 10 };
+      },
+    }),
+    { now: () => new Date("2026-12-11T01:03:04.000Z") },
+  );
+
+  await assert.rejects(
+    service.checkIn({}, employee),
+    /Latitude tidak valid/,
+  );
+  const record = await service.checkIn(
+    { latitude: -6.2, longitude: 106.8, accuracy_m: 12 },
+    employee,
+  );
+  assert.equal(inserted.check_in_at, "2026-12-11 08:03:04");
+  assert.equal(inserted.check_in_latitude, -6.2);
+  assert.equal(inserted.check_in_accuracy_m, 12);
+  assert.equal(record.status, "checked_in");
+});
+
+test("a concurrent duplicate check-in becomes a conflict", async () => {
+  const service = createAttendanceService(
+    createModel({
+      createRecord: async () => {
+        const error = new Error("Duplicate");
+        error.code = "ER_DUP_ENTRY";
+        throw error;
+      },
+    }),
+    { now: () => new Date("2026-12-11T01:03:04.000Z") },
+  );
+
+  await assert.rejects(
+    service.checkIn({ latitude: 0, longitude: 0 }, employee),
+    (error) => error.statusCode === 409,
+  );
+});
+
+test("check-out requires GPS and records the server time", async () => {
+  let submitted;
+  const service = createAttendanceService(
+    createModel({
+      checkOut: async (value) => {
+        submitted = value;
+        return {
+          id: 5,
+          attendance_date: value.date,
+          check_in_at: `${value.date} 08:00:00`,
+          check_out_at: value.checkOutAt,
+          check_out_latitude: value.latitude,
+          check_out_longitude: value.longitude,
+          office_start_snapshot: "09:00:00",
+          is_holiday_snapshot: 0,
+        };
+      },
+    }),
+    { now: () => new Date("2026-12-11T10:15:20.000Z") },
+  );
+
+  const result = await service.checkOut(
+    { latitude: -6.21, longitude: 106.81, accuracy_m: 8 },
+    employee,
+  );
+  assert.equal(submitted.checkOutAt, "2026-12-11 17:15:20");
+  assert.equal(submitted.latitude, -6.21);
+  assert.equal(submitted.updatedBy, 12);
+  assert.equal(result.status, "complete");
+});
+
+test("only managers can change the schedule and holidays", async () => {
+  const service = createAttendanceService(createModel());
+  await assert.rejects(service.settings(employee), (error) => error.statusCode === 403);
+  await assert.rejects(
+    service.updateSchedule(
+      {
+        office_start: "09:00",
+        office_end: "17:00",
+        weekly_holidays: [],
+      },
+      employee,
+    ),
+    (error) => error.statusCode === 403,
+  );
+  const result = await service.settings(manager);
+  assert.equal(result.schedule, schedule);
+});
+
+test("weekly holidays suppress late warnings", async () => {
+  const saturday = createAttendanceService(
+    createModel({
+      getScheduleForDate: async () => ({
+        ...schedule,
+        weekly_holidays: [6],
+      }),
+    }),
+    { now: () => new Date("2026-12-11T19:00:00.000Z") },
+  );
+
+  const result = await saturday.me(employee);
+  assert.equal(result.date, "2026-12-12");
+  assert.equal(result.is_holiday, true);
+  assert.deepEqual(result.warnings, []);
+});
+
+test("warns employees who have not checked in after the fixed start time", async () => {
+  const service = createAttendanceService(createModel(), {
+    now: () => new Date("2026-12-11T04:30:00.000Z"),
+  });
+
+  const result = await service.me(employee);
+  assert.equal(result.status, "late_not_checked_in");
+  assert.deepEqual(result.warnings, ["late"]);
+});
+
+test("date-specific holidays suppress late warnings", async () => {
+  const service = createAttendanceService(
+    createModel({
+      getHoliday: async () => ({
+        holiday_date: "2026-12-11",
+        name: "Libur khusus",
+      }),
+    }),
+    { now: () => new Date("2026-12-11T04:30:00.000Z") },
+  );
+
+  const result = await service.me(employee);
+  assert.equal(result.status, "holiday");
+  assert.equal(result.is_holiday, true);
+  assert.deepEqual(result.warnings, []);
+});
+
+test("schedule changes apply from the next Jakarta date", async () => {
+  let savedSchedule;
+  const service = createAttendanceService(
+    createModel({
+      saveSchedule: async (value) => {
+        savedSchedule = value;
+      },
+    }),
+    { now: () => new Date("2026-12-11T04:30:00.000Z") },
+  );
+
+  const result = await service.updateSchedule(
+    {
+      office_start: "08:30",
+      office_end: "16:30",
+      weekly_holidays: [1, 6],
+    },
+    manager,
+  );
+  assert.equal(savedSchedule.effective_from, "2026-12-12");
+  assert.deepEqual(savedSchedule.weekly_holidays, [1, 6]);
+  assert.equal(result.saved_effective_from, "2026-12-12");
+});
+
+test("managers must provide a correction reason and cannot move attendance dates", async () => {
+  const service = createAttendanceService(
+    createModel({
+      getRecordDate: async () => "2026-12-11",
+    }),
+  );
+
+  await assert.rejects(
+    service.correctRecord(
+      4,
+      {
+        check_in_at: "2026-12-11T09:00",
+        check_out_at: "",
+        note: "",
+      },
+      manager,
+    ),
+    /Alasan koreksi wajib diisi/,
+  );
+  await assert.rejects(
+    service.correctRecord(
+      4,
+      {
+        check_in_at: "2026-12-12T09:00",
+        check_out_at: "",
+        note: "Koreksi",
+      },
+      manager,
+    ),
+    /Waktu check-in harus pada tanggal absensi/,
+  );
+});
+
+test("corrections retain the manager identity and reason for the audit log", async () => {
+  let correction;
+  const service = createAttendanceService(
+    createModel({
+      getRecordDate: async () => "2026-12-11",
+      correctRecord: async (value) => {
+        correction = value;
+        return {
+          id: value.id,
+          check_in_at: value.check_in_at,
+          check_out_at: value.check_out_at,
+          office_start_snapshot: "09:00:00",
+          is_holiday_snapshot: 0,
+        };
+      },
+    }),
+  );
+
+  await service.correctRecord(
+    4,
+    {
+      check_in_at: "2026-12-11T09:00",
+      check_out_at: "2026-12-11T17:00",
+      note: "Koreksi berdasarkan formulir",
+    },
+    manager,
+  );
+  assert.equal(correction.changed_by, 3);
+  assert.equal(correction.changed_by_name, "Manager");
+  assert.equal(correction.note, "Koreksi berdasarkan formulir");
+});

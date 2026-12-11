@@ -1,0 +1,356 @@
+import db from "../../config/knex.js";
+
+const formatDate = (database, column, alias) =>
+  database.raw("DATE_FORMAT(??, '%Y-%m-%d') as ??", [column, alias]);
+
+const formatTime = (database, column, alias) =>
+  database.raw("DATE_FORMAT(??, '%H:%i:%s') as ??", [column, alias]);
+
+const formatDateTime = (database, column, alias) =>
+  database.raw("DATE_FORMAT(??, '%Y-%m-%d %H:%i:%s') as ??", [
+    column,
+    alias,
+  ]);
+
+const recordQuery = (database) =>
+  database("attendance_record as attendance")
+    .join("karyawan as employee", "employee.id", "attendance.id_karyawan")
+    .leftJoin("karyawan as creator", "creator.id", "attendance.created_by")
+    .leftJoin("karyawan as updater", "updater.id", "attendance.updated_by")
+    .select(
+      "attendance.id",
+      "attendance.id_karyawan",
+      "employee.nama as employee_name",
+      formatDate(database, "attendance.attendance_date", "attendance_date"),
+      formatDate(
+        database,
+        "attendance.schedule_effective_from",
+        "schedule_effective_from",
+      ),
+      formatTime(
+        database,
+        "attendance.office_start_snapshot",
+        "office_start_snapshot",
+      ),
+      formatTime(
+        database,
+        "attendance.office_end_snapshot",
+        "office_end_snapshot",
+      ),
+      "attendance.is_holiday_snapshot",
+      formatDateTime(database, "attendance.check_in_at", "check_in_at"),
+      "attendance.check_in_latitude",
+      "attendance.check_in_longitude",
+      "attendance.check_in_accuracy_m",
+      formatDateTime(database, "attendance.check_out_at", "check_out_at"),
+      "attendance.check_out_latitude",
+      "attendance.check_out_longitude",
+      "attendance.check_out_accuracy_m",
+      "attendance.created_at",
+      "attendance.created_by",
+      "creator.nama as created_by_name",
+      "attendance.updated_at",
+      "attendance.updated_by",
+      database.raw(
+        "COALESCE(??, ??) as ??",
+        [
+          "updater.nama",
+          "attendance.updated_by_name_snapshot",
+          "updated_by_name",
+        ],
+      ),
+    );
+
+export const createAttendanceModel = (database = db) => ({
+  async getScheduleForDate(date) {
+    const schedule = await database("attendance_schedule")
+      .select(
+        "id",
+        formatDate(database, "effective_from", "effective_from"),
+        formatTime(database, "office_start", "office_start"),
+        formatTime(database, "office_end", "office_end"),
+      )
+      .where("effective_from", "<=", date)
+      .orderBy("effective_from", "desc")
+      .first();
+    if (!schedule) return null;
+    const days = await database("attendance_schedule_weekly_holiday")
+      .select("weekday")
+      .where("schedule_id", schedule.id)
+      .orderBy("weekday");
+    return {
+      ...schedule,
+      weekly_holidays: days.map((row) => Number(row.weekday)),
+    };
+  },
+
+  async getHoliday(date) {
+    const row = await database("attendance_holiday")
+      .select(
+        "id",
+        formatDate(database, "holiday_date", "holiday_date"),
+        "name",
+      )
+      .where("holiday_date", date)
+      .first();
+    return row ?? null;
+  },
+
+  async getSettings(date) {
+    const tomorrow = new Date(`${date}T00:00:00.000Z`);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const nextDate = tomorrow.toISOString().slice(0, 10);
+    const [schedule, upcomingSchedule, holidays] = await Promise.all([
+      this.getScheduleForDate(date),
+      database("attendance_schedule")
+        .select(
+          "id",
+          formatDate(database, "effective_from", "effective_from"),
+          formatTime(database, "office_start", "office_start"),
+          formatTime(database, "office_end", "office_end"),
+        )
+        .where("effective_from", ">", date)
+        .orderBy("effective_from")
+        .first(),
+      database("attendance_holiday")
+        .select(
+          "id",
+          formatDate(database, "holiday_date", "holiday_date"),
+          "name",
+          "updated_at",
+          "updated_by",
+        )
+        .where("holiday_date", ">=", date)
+        .orderBy("holiday_date")
+        .limit(366),
+    ]);
+    if (upcomingSchedule) {
+      const days = await database("attendance_schedule_weekly_holiday")
+        .select("weekday")
+        .where("schedule_id", upcomingSchedule.id)
+        .orderBy("weekday");
+      upcomingSchedule.weekly_holidays = days.map((row) => Number(row.weekday));
+    }
+    return {
+      timezone: "Asia/Jakarta",
+      effective_date: upcomingSchedule?.effective_from ?? nextDate,
+      schedule,
+      upcoming_schedule: upcomingSchedule ?? null,
+      holidays,
+    };
+  },
+
+  async saveSchedule(data) {
+    return database.transaction(async (trx) => {
+      const existing = await trx("attendance_schedule")
+        .select("id")
+        .where("effective_from", data.effective_from)
+        .first();
+      let scheduleId;
+      if (existing) {
+        scheduleId = existing.id;
+        await trx("attendance_schedule")
+          .where({ id: scheduleId })
+          .update({
+            office_start: data.office_start,
+            office_end: data.office_end,
+            updated_by: data.updated_by,
+            updated_at: trx.fn.now(),
+          });
+      } else {
+        const [id] = await trx("attendance_schedule").insert({
+          effective_from: data.effective_from,
+          office_start: data.office_start,
+          office_end: data.office_end,
+          created_by: data.created_by,
+          updated_by: data.updated_by,
+        });
+        scheduleId = id;
+      }
+
+      await trx("attendance_schedule_weekly_holiday")
+        .where({ schedule_id: scheduleId })
+        .del();
+      if (data.weekly_holidays.length) {
+        await trx("attendance_schedule_weekly_holiday").insert(
+          data.weekly_holidays.map((weekday) => ({
+            schedule_id: scheduleId,
+            weekday,
+          })),
+        );
+      }
+      return scheduleId;
+    });
+  },
+
+  async createHoliday(data) {
+    const [id] = await database("attendance_holiday").insert(data);
+    return database("attendance_holiday")
+      .select(
+        "id",
+        formatDate(database, "holiday_date", "holiday_date"),
+        "name",
+      )
+      .where({ id })
+      .first();
+  },
+
+  async updateHoliday(id, data) {
+    const existing = await database("attendance_holiday")
+      .select("id")
+      .where({ id })
+      .first();
+    if (!existing) return null;
+    await database("attendance_holiday")
+      .where({ id })
+      .update({ ...data, updated_at: database.fn.now() });
+    return database("attendance_holiday")
+      .select(
+        "id",
+        formatDate(database, "holiday_date", "holiday_date"),
+        "name",
+      )
+      .where({ id })
+      .first();
+  },
+
+  async removeHoliday(id) {
+    return Boolean(await database("attendance_holiday").where({ id }).del());
+  },
+
+  async createRecord(data) {
+    const [id] = await database("attendance_record").insert(data);
+    return recordQuery(database).where("attendance.id", id).first();
+  },
+
+  async getRecordForEmployeeDate(employeeId, date) {
+    return recordQuery(database)
+      .where("attendance.id_karyawan", employeeId)
+      .andWhere("attendance.attendance_date", date)
+      .first();
+  },
+
+  async checkOut({
+    employeeId,
+    date,
+    checkOutAt,
+    latitude,
+    longitude,
+    accuracy,
+    updatedBy,
+    updatedByName,
+  }) {
+    const affectedRows = await database("attendance_record")
+      .where({
+        id_karyawan: employeeId,
+        attendance_date: date,
+      })
+      .whereNull("check_out_at")
+      .update({
+        check_out_at: checkOutAt,
+        check_out_latitude: latitude,
+        check_out_longitude: longitude,
+        check_out_accuracy_m: accuracy,
+        updated_by: updatedBy,
+        updated_by_name_snapshot: updatedByName,
+        updated_at: database.fn.now(),
+      });
+    return affectedRows
+      ? this.getRecordForEmployeeDate(employeeId, date)
+      : null;
+  },
+
+  async listRecords({ from, to, search, limit, offset }) {
+    const applyFilters = (query) => {
+      query
+        .where("attendance.attendance_date", ">=", from)
+        .andWhere("attendance.attendance_date", "<=", to);
+      if (search) query.where("employee.nama", "like", `%${search}%`);
+      return query;
+    };
+    const [items, count] = await Promise.all([
+      applyFilters(recordQuery(database))
+        .orderBy("attendance.attendance_date", "desc")
+        .orderBy("employee.nama")
+        .orderBy("attendance.id", "desc")
+        .limit(limit)
+        .offset(offset),
+      applyFilters(
+        database("attendance_record as attendance").join(
+          "karyawan as employee",
+          "employee.id",
+          "attendance.id_karyawan",
+        ),
+      )
+        .count({ total: "attendance.id" })
+        .first(),
+    ]);
+    return { items, total: Number(count?.total ?? 0) };
+  },
+
+  async getRecordDate(id) {
+    const row = await database("attendance_record")
+      .select(formatDate(database, "attendance_date", "attendance_date"))
+      .where({ id })
+      .first();
+    return row?.attendance_date ?? null;
+  },
+
+  async correctRecord({
+    id,
+    check_in_at,
+    check_out_at,
+    note,
+    changed_by,
+    changed_by_name,
+  }) {
+    return database.transaction(async (trx) => {
+      const current = await recordQuery(trx).where("attendance.id", id).first();
+      if (!current) return null;
+      const beforeData = {
+        check_in_at: current.check_in_at,
+        check_out_at: current.check_out_at,
+      };
+      const afterData = { check_in_at, check_out_at };
+      await trx("attendance_record").where({ id }).update({
+        check_in_at,
+        check_out_at,
+        updated_by: changed_by,
+        updated_by_name_snapshot: changed_by_name,
+        updated_at: trx.fn.now(),
+      });
+      await trx("attendance_correction_audit").insert({
+        attendance_id: id,
+        before_data: JSON.stringify(beforeData),
+        after_data: JSON.stringify(afterData),
+        note,
+        changed_by,
+        changed_by_name,
+      });
+      return recordQuery(trx).where("attendance.id", id).first();
+    });
+  },
+
+  async getCorrectionHistory(id) {
+    return database("attendance_correction_audit as audit")
+      .leftJoin("karyawan as actor", "actor.id", "audit.changed_by")
+      .select(
+        "audit.id",
+        "audit.attendance_id",
+        "audit.before_data",
+        "audit.after_data",
+        "audit.note",
+        formatDateTime(database, "audit.changed_at", "changed_at"),
+        "audit.changed_by",
+        database.raw(
+          "COALESCE(??, ??) as ??",
+          ["audit.changed_by_name", "actor.nama", "changed_by_name"],
+        ),
+      )
+      .where("audit.attendance_id", id)
+      .orderBy("audit.changed_at", "desc")
+      .orderBy("audit.id", "desc");
+  },
+});
+
+export default createAttendanceModel();

@@ -1,0 +1,27 @@
+import { Router } from "express";
+import { createAttendanceController } from "./attendance.controller.js";
+import { createAttendanceModel } from "./attendance.model.js";
+import { createAttendanceService } from "./attendance.service.js";
+
+export const createAttendanceRouter = () => {
+  const router = Router();
+  const model = createAttendanceModel();
+  const service = createAttendanceService(model);
+  const controller = createAttendanceController(service);
+
+  router.get("/me", controller.me);
+  router.post("/check-in", controller.checkIn);
+  router.post("/check-out", controller.checkOut);
+  router.get("/settings", controller.settings);
+  router.put("/settings", controller.updateSchedule);
+  router.post("/holidays", controller.createHoliday);
+  router.patch("/holidays/:id", controller.updateHoliday);
+  router.delete("/holidays/:id", controller.removeHoliday);
+  router.get("/records", controller.listRecords);
+  router.patch("/records/:id", controller.correctRecord);
+  router.get("/records/:id/audit", controller.correctionHistory);
+
+  return router;
+};
+
+export default createAttendanceRouter;

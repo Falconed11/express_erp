@@ -162,6 +162,7 @@ import deviceMonitorRoutes from "./src/modules/device-monitor/device-monitor.rou
 import liveChatRoutes from "./src/modules/live-chat/live-chat.route.js";
 import { createTargetSalesRouter } from "./src/modules/target-sales/target-sales.route.js";
 import { createReportGradesRouter } from "./src/modules/report-grades/report-grades.route.js";
+import { createAttendanceRouter } from "./src/modules/attendance/attendance.route.js";
 
 import errorMiddleware from "./src/middlewares/error.middleware.js";
 import verifyToken from "./src/middlewares/auth.middleware.js";
@@ -264,6 +265,7 @@ app.get("/api/auth/me", (req, res) => {
 });
 
 app.use("/api/v2/app-config", appConfigRoutes);
+app.use("/api/v2/attendance", createAttendanceRouter());
 app.use("/api/v2/lembur", lemburRoutes);
 app.use("/api/v2/jenis-lembur", jenisLemburRoutes);
 app.use("/api/v2/report-grades", createReportGradesRouter());
