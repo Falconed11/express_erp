@@ -2,6 +2,10 @@ const { pool } = require("./db.2.0.0.cjs");
 const { create: customerCreate } = require("./customer.cjs");
 const { withTransaction } = require("./../helpers/transaction.cjs");
 const {
+  buildProjectOrderClause,
+  parseStrictDateSort,
+} = require("./proyek-order.cjs");
+const {
   getProjectEquipmentTaxPercent,
 } = require("./rekapitulasiproyek-pajak.cjs");
 const {
@@ -43,6 +47,7 @@ const list = async ({
   start,
   end,
   sort,
+  strict_date_sort,
   date_mode,
   id_perusahaan,
   id_karyawan,
@@ -59,6 +64,7 @@ const list = async ({
   offset,
 }) => {
   const isPagination = limit != null && offset != null;
+  const strictDateSort = parseStrictDateSort(strict_date_sort);
   const shouldExcludeSelesaiLunas =
     parseShowSelesaiLunas(show_selesai_lunas) === false;
   const searchTerms = String(search ?? "")
@@ -128,18 +134,7 @@ const list = async ({
         )`
       : ""
   }
-  order by 
-    CASE 
-      WHEN p.versi <=0 and jumlahbarangkeluar>0
-      THEN 1
-      ELSE 2 
-    END ${
-      sort
-        ? `,p.${sort} desc, p.${
-            sort == "tanggal" ? "tanggal_penawaran" : "tanggal"
-          } desc, i.nama, p.id`
-        : ""
-    }
+  ${buildProjectOrderClause(sort, strictDateSort)}
     ${isPagination ? "LIMIT ?, ?" : ""}
     `;
   const values = [

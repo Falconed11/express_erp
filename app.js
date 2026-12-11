@@ -86,7 +86,6 @@ import keteranganpenawaran from "./repositories/keteranganpenawaran.cjs";
 import klien from "./repositories/klien.cjs";
 import kwitansi from "./repositories/kwitansi.cjs";
 import laporan from "./repositories/laporan.cjs";
-import lembur from "./repositories/lembur.cjs";
 import merek from "./repositories/merek.cjs";
 import metodepembayaran from "./repositories/metodepembayaran.cjs";
 import metodepengeluaran from "./repositories/metodepengeluaran.cjs";
@@ -132,6 +131,8 @@ import coaTypeRoutes from "./src/modules/coa/coa-type.route.js";
 import golonganInstansiRoutes from "./src/routes/golongan-instansi.routes.js";
 import jenisInstansiRoutes from "./src/routes/jenis-instansi.routes.js";
 import jenisProyekRoutes from "./src/routes/jenis-proyek.routes.js";
+import lemburRoutes from "./src/modules/lembur/lembur.route.js";
+import jenisLemburRoutes from "./src/modules/lembur/jenis-lembur.route.js";
 import jurnalRoutes from "./src/modules/akuntansi/jurnal.route.js";
 import jurnalFormRoutes from "./src/modules/akuntansi/jurnal-form.route.js";
 import jurnalExpressionRoutes from "./src/modules/akuntansi/jurnal-expression.route.js";
@@ -263,6 +264,8 @@ app.get("/api/auth/me", (req, res) => {
 });
 
 app.use("/api/v2/app-config", appConfigRoutes);
+app.use("/api/v2/lembur", lemburRoutes);
+app.use("/api/v2/jenis-lembur", jenisLemburRoutes);
 app.use("/api/v2/report-grades", createReportGradesRouter());
 app.use("/api/v2/jenis-aktivitas-sales", jenisAktivitasSalesRoutes);
 app.use("/api/v2/device-monitor", deviceMonitorRoutes);
@@ -1724,30 +1727,6 @@ app.delete("/api/pengeluaran", async (req, res) => {
   pengeluaran
     .destroy(req.body)
     .then((_result) => res.json({ message: "pengeluaran berhasil dihapus" }))
-    .catch((e) => res.status(400).json({ message: e.message }));
-});
-
-// lembur
-app.get("/api/lembur", async (req, res) => {
-  const list = lembur.list(req.query);
-  res.json(await list);
-});
-app.post("/api/lembur", async (req, res) => {
-  const _result = await lembur
-    .create(req.body)
-    .then((_result) => res.json({ message: "lembur berhasil ditambahkan" }))
-    .catch((e) => res.status(400).json({ message: e.message }));
-});
-app.put("/api/lembur", async (req, res) => {
-  const _result = await lembur
-    .update(req.body)
-    .then((_result) => res.json({ message: "lembur berhasil diubah" }))
-    .catch((e) => res.status(400).json({ message: e.message }));
-});
-app.delete("/api/lembur", async (req, res) => {
-  lembur
-    .destroy(req.body)
-    .then((_result) => res.json({ message: "lembur berhasil dihapus" }))
     .catch((e) => res.status(400).json({ message: e.message }));
 });
 
