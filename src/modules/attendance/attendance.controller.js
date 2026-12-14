@@ -23,6 +23,14 @@ export const createAttendanceController = (service) => ({
     defaultAsyncController(() => service.settings(req.user), { req, res, next });
   },
 
+  listHolidays(req, res, next) {
+    defaultAsyncController(() => service.listHolidays(req.user), {
+      req,
+      res,
+      next,
+    });
+  },
+
   updateSchedule(req, res, next) {
     defaultAsyncController(
       () => service.updateSchedule(req.body ?? {}, req.user),
@@ -33,6 +41,13 @@ export const createAttendanceController = (service) => ({
   createHoliday(req, res, next) {
     defaultAsyncController(
       () => service.createHoliday(req.body ?? {}, req.user),
+      { req, res, next },
+    );
+  },
+
+  importHolidays(req, res, next) {
+    defaultAsyncController(
+      () => service.importHolidays(req.body ?? {}, req.user),
       { req, res, next },
     );
   },
@@ -54,6 +69,13 @@ export const createAttendanceController = (service) => ({
   listRecords(req, res, next) {
     defaultAsyncController(
       () => service.listRecords(req.query, req.user),
+      { req, res, next },
+    );
+  },
+
+  monthlyReport(req, res, next) {
+    defaultAsyncController(
+      () => service.monthlyReport(req.query, req.user),
       { req, res, next },
     );
   },

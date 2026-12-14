@@ -28,7 +28,19 @@ const createModel = (overrides = {}) => ({
   checkOut: async () => null,
   getSettings: async () => ({ schedule }),
   saveSchedule: async () => {},
+  listHolidays: async () => [],
+  getMonthlyReportData: async () => ({
+    employee: { id: 12, name: "Karyawan" },
+    schedules: [],
+    records: [],
+    holidays: [],
+  }),
   createHoliday: async (holiday) => ({ id: 2, ...holiday }),
+  importHolidays: async (holidays, mode, auditId) => ({
+    holidays,
+    mode,
+    auditId,
+  }),
   updateHoliday: async () => null,
   removeHoliday: async () => false,
   listRecords: async () => ({ items: [], total: 0 }),
@@ -175,6 +187,141 @@ test("only managers can change the schedule and holidays", async () => {
   );
   const result = await service.settings(manager);
   assert.equal(result.schedule, schedule);
+});
+
+test("managers can list all one-off holidays", async () => {
+  const holidays = [{ id: 4, holiday_date: "2020-01-01", name: "Libur" }];
+  const service = createAttendanceService(
+    createModel({ listHolidays: async () => holidays }),
+  );
+
+  await assert.rejects(service.listHolidays(employee), (error) =>
+    error.statusCode === 403,
+  );
+  assert.equal(await service.listHolidays(manager), holidays);
+});
+
+test("monthly attendance report validates manager access and period", async () => {
+  let reportArgs;
+  const service = createAttendanceService(
+    createModel({
+      getMonthlyReportData: async (...args) => {
+        reportArgs = args;
+        return {
+          employee: { id: 12, name: "Karyawan" },
+          schedules: [],
+          records: [],
+          holidays: [],
+        };
+      },
+    }),
+    { now: () => new Date("2026-12-14T04:30:00.000Z") },
+  );
+
+  await assert.rejects(
+    service.monthlyReport(
+      { employee_id: "12", month: "2026-02" },
+      employee,
+    ),
+    (error) => error.statusCode === 403,
+  );
+  await assert.rejects(
+    service.monthlyReport(
+      { employee_id: "0", month: "2026-02" },
+      manager,
+    ),
+    /Karyawan tidak valid/,
+  );
+  await assert.rejects(
+    service.monthlyReport(
+      { employee_id: "12", month: "2026-13" },
+      manager,
+    ),
+    /YYYY-MM/,
+  );
+
+  const report = await service.monthlyReport(
+    { employee_id: "12", month: "2024-02" },
+    manager,
+  );
+  assert.deepEqual(reportArgs, [12, "2024-02-01", "2024-02-29"]);
+  assert.equal(report.month, "2024-02");
+  assert.deepEqual(report.employee, { id: 12, name: "Karyawan" });
+  assert.equal(report.days.length, 29);
+});
+
+test("monthly attendance report returns not found for an unknown employee", async () => {
+  const service = createAttendanceService(
+    createModel({ getMonthlyReportData: async () => null }),
+  );
+
+  await assert.rejects(
+    service.monthlyReport(
+      { employee_id: "999", month: "2026-12" },
+      manager,
+    ),
+    (error) => error.statusCode === 404,
+  );
+});
+
+test("holiday create and update accept past dates", async () => {
+  const service = createAttendanceService(
+    createModel({
+      createHoliday: async (holiday) => ({ id: 4, ...holiday }),
+      updateHoliday: async (id, holiday) => ({ id, ...holiday }),
+    }),
+    { now: () => new Date("2026-12-11T04:30:00.000Z") },
+  );
+
+  const created = await service.createHoliday(
+    { holiday_date: "2020-01-01", name: "Libur lama" },
+    manager,
+  );
+  const updated = await service.updateHoliday(
+    4,
+    { holiday_date: "2020-01-01", name: "Nama baru" },
+    manager,
+  );
+
+  assert.equal(created.holiday_date, "2020-01-01");
+  assert.equal(updated.name, "Nama baru");
+});
+
+test("holiday imports validate rows and pass selected duplicate mode", async () => {
+  let imported;
+  const service = createAttendanceService(
+    createModel({
+      importHolidays: async (...args) => {
+        imported = args;
+        return { created: ["2026-12-20"], updated: [], skipped: [] };
+      },
+    }),
+  );
+  const holidays = [
+    { holiday_date: "2026-12-20", name: "Libur perusahaan" },
+  ];
+
+  await assert.rejects(
+    service.importHolidays({ mode: "invalid", holidays }, manager),
+    /Mode import hari libur tidak valid/,
+  );
+  await assert.rejects(
+    service.importHolidays(
+      {
+        mode: "skip",
+        holidays: [...holidays, ...holidays],
+      },
+      manager,
+    ),
+    /berulang/,
+  );
+  await assert.rejects(
+    service.importHolidays({ mode: "skip", holidays }, employee),
+    (error) => error.statusCode === 403,
+  );
+
+  await service.importHolidays({ mode: "update", holidays }, manager);
+  assert.deepEqual(imported, [holidays, "update", manager.id_karyawan]);
 });
 
 test("weekly holidays suppress late warnings", async () => {

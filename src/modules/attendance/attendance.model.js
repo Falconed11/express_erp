@@ -96,6 +96,20 @@ export const createAttendanceModel = (database = db) => ({
     return row ?? null;
   },
 
+  async listHolidays() {
+    return database("attendance_holiday")
+      .select(
+        "id",
+        formatDate(database, "holiday_date", "holiday_date"),
+        "name",
+        "created_at",
+        "created_by",
+        "updated_at",
+        "updated_by",
+      )
+      .orderBy("holiday_date");
+  },
+
   async getSettings(date) {
     const tomorrow = new Date(`${date}T00:00:00.000Z`);
     tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
@@ -195,6 +209,67 @@ export const createAttendanceModel = (database = db) => ({
       .first();
   },
 
+  async importHolidays(holidays, mode, auditId) {
+    return database.transaction(async (trx) => {
+      const existing = await trx("attendance_holiday")
+        .select(
+          "id",
+          formatDate(trx, "holiday_date", "holiday_date"),
+          "name",
+        )
+        .whereIn(
+          "holiday_date",
+          holidays.map(({ holiday_date }) => holiday_date),
+        );
+      const existingByDate = new Map(
+        existing.map((holiday) => [holiday.holiday_date, holiday]),
+      );
+      const result = {
+        created: [],
+        updated: [],
+        skipped: [],
+        unchanged: [],
+      };
+
+      for (const holiday of holidays) {
+        const current = existingByDate.get(holiday.holiday_date);
+        if (current && mode === "skip") {
+          result.skipped.push({
+            holiday_date: holiday.holiday_date,
+            name: holiday.name,
+          });
+          continue;
+        }
+
+        if (current && current.name === holiday.name) {
+          result.unchanged.push(holiday.holiday_date);
+          continue;
+        }
+
+        if (current) {
+          await trx("attendance_holiday")
+            .where({ id: current.id })
+            .update({
+              name: holiday.name,
+              updated_by: auditId,
+              updated_at: trx.fn.now(),
+            });
+          result.updated.push(holiday.holiday_date);
+          continue;
+        }
+
+        await trx("attendance_holiday").insert({
+          ...holiday,
+          created_by: auditId,
+          updated_by: auditId,
+        });
+        result.created.push(holiday.holiday_date);
+      }
+
+      return result;
+    });
+  },
+
   async updateHoliday(id, data) {
     const existing = await database("attendance_holiday")
       .select("id")
@@ -286,6 +361,69 @@ export const createAttendanceModel = (database = db) => ({
         .first(),
     ]);
     return { items, total: Number(count?.total ?? 0) };
+  },
+
+  async getMonthlyReportData(employeeId, from, to) {
+    const employee = await database("karyawan")
+      .select("id", "nama")
+      .where({ id: employeeId })
+      .first();
+    if (!employee) return null;
+
+    const scheduleQuery = () =>
+      database("attendance_schedule").select(
+        "id",
+        formatDate(database, "effective_from", "effective_from"),
+        formatTime(database, "office_start", "office_start"),
+        formatTime(database, "office_end", "office_end"),
+      );
+    const [previousSchedule, periodSchedules, records, holidays] =
+      await Promise.all([
+        scheduleQuery()
+          .where("effective_from", "<=", from)
+          .orderBy("effective_from", "desc")
+          .first(),
+        scheduleQuery()
+          .where("effective_from", ">", from)
+          .andWhere("effective_from", "<=", to)
+          .orderBy("effective_from"),
+        recordQuery(database)
+          .where("attendance.id_karyawan", employeeId)
+          .andWhereBetween("attendance.attendance_date", [from, to])
+          .orderBy("attendance.attendance_date"),
+        database("attendance_holiday")
+          .select(
+            formatDate(database, "holiday_date", "holiday_date"),
+            "name",
+          )
+          .whereBetween("holiday_date", [from, to]),
+      ]);
+    const schedules = [
+      ...(previousSchedule ? [previousSchedule] : []),
+      ...periodSchedules,
+    ];
+    const scheduleIds = schedules.map(({ id }) => id);
+    const weeklyHolidayRows = scheduleIds.length
+      ? await database("attendance_schedule_weekly_holiday")
+          .select("schedule_id", "weekday")
+          .whereIn("schedule_id", scheduleIds)
+      : [];
+    const weeklyHolidaysBySchedule = new Map();
+    for (const row of weeklyHolidayRows) {
+      const days = weeklyHolidaysBySchedule.get(row.schedule_id) ?? [];
+      days.push(Number(row.weekday));
+      weeklyHolidaysBySchedule.set(row.schedule_id, days);
+    }
+
+    return {
+      employee: { id: Number(employee.id), name: employee.nama },
+      schedules: schedules.map((schedule) => ({
+        ...schedule,
+        weekly_holidays: weeklyHolidaysBySchedule.get(schedule.id) ?? [],
+      })),
+      records,
+      holidays,
+    };
   },
 
   async getRecordDate(id) {

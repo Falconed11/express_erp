@@ -1,3 +1,5 @@
+import { buildMonthlyAttendanceReport } from "./attendance-report.utils.js";
+
 const TIME_ZONE = "Asia/Jakarta";
 const MANAGER_ROLES = new Set(["admin", "owner", "super"]);
 const WEEKDAY_COUNT = 7;
@@ -57,6 +59,17 @@ const parseDate = (value, label) => {
     parsed.toISOString().slice(0, 10) !== value
   ) {
     throw httpError(`${label} harus berupa tanggal YYYY-MM-DD yang valid.`);
+  }
+  return value;
+};
+
+const parseMonth = (value) => {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(value) ||
+    Number(value.slice(0, 4)) < 1000
+  ) {
+    throw httpError("Periode harus berupa bulan YYYY-MM yang valid.");
   }
   return value;
 };
@@ -211,6 +224,36 @@ const parseHolidayInput = (payload) => {
   return { holiday_date: holidayDate, name };
 };
 
+const parseHolidayImport = (payload) => {
+  const mode = payload?.mode;
+  if (mode !== "skip" && mode !== "update") {
+    throw httpError("Mode import hari libur tidak valid.");
+  }
+  if (!Array.isArray(payload?.holidays) || payload.holidays.length === 0) {
+    throw httpError("File harus berisi minimal satu hari libur.");
+  }
+
+  const seenDates = new Set();
+  const holidays = payload.holidays.map((holiday, index) => {
+    const rowNumber = index + 2;
+    let parsed;
+    try {
+      parsed = parseHolidayInput(holiday);
+    } catch (error) {
+      throw httpError(`Baris ${rowNumber}: ${error.message}`);
+    }
+    if (seenDates.has(parsed.holiday_date)) {
+      throw httpError(
+        `Tanggal ${parsed.holiday_date} berulang pada baris ${rowNumber}.`,
+      );
+    }
+    seenDates.add(parsed.holiday_date);
+    return parsed;
+  });
+
+  return { mode, holidays };
+};
+
 export const createAttendanceService = (model, { now = () => new Date() } = {}) => {
   const getCurrentDateTime = () => getJakartaDateTime(now());
 
@@ -361,6 +404,31 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
       return model.getSettings(current.date);
     },
 
+    async listHolidays(user) {
+      assertManager(user);
+      return model.listHolidays();
+    },
+
+    async importHolidays(payload, user) {
+      assertManager(user);
+      const { mode, holidays } = parseHolidayImport(payload);
+      try {
+        return await model.importHolidays(
+          holidays,
+          mode,
+          getAuditId(user),
+        );
+      } catch (error) {
+        if (error?.code === "ER_DUP_ENTRY") {
+          throw httpError(
+            "Data hari libur berubah saat import; muat ulang lalu coba lagi.",
+            409,
+          );
+        }
+        throw error;
+      }
+    },
+
     async updateSchedule(payload, user) {
       assertManager(user);
       const data = parseSchedule(payload);
@@ -384,10 +452,6 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
     async createHoliday(payload, user) {
       assertManager(user);
       const data = parseHolidayInput(payload);
-      const today = getCurrentDateTime().date;
-      if (data.holiday_date < today) {
-        throw httpError("Tanggal libur tidak boleh berada di masa lalu.");
-      }
       try {
         return await model.createHoliday({
           ...data,
@@ -406,9 +470,6 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
       assertManager(user);
       const id = parsePositiveId(idValue, "Tanggal libur");
       const data = parseHolidayInput(payload);
-      if (data.holiday_date < getCurrentDateTime().date) {
-        throw httpError("Tanggal libur tidak boleh berada di masa lalu.");
-      }
       let updated;
       try {
         updated = await model.updateHoliday(id, {
@@ -466,6 +527,30 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
         ...result,
         items: result.items.map(buildRecordStatus),
       };
+    },
+
+    async monthlyReport(query, user) {
+      assertManager(user);
+      const employeeId = parsePositiveId(query?.employee_id, "Karyawan");
+      const month = parseMonth(query?.month);
+      const [year, monthNumber] = month.split("-").map(Number);
+      const lastDay = new Date(Date.UTC(year, monthNumber, 0))
+        .getUTCDate()
+        .toString()
+        .padStart(2, "0");
+      const current = getCurrentDateTime();
+      const reportData = await model.getMonthlyReportData(
+        employeeId,
+        `${month}-01`,
+        `${month}-${lastDay}`,
+      );
+      if (!reportData) throw httpError("Karyawan tidak ditemukan.", 404);
+      return buildMonthlyAttendanceReport({
+        ...reportData,
+        month,
+        today: current.date,
+        currentTime: current.time,
+      });
     },
 
     async correctRecord(idValue, payload, user) {
