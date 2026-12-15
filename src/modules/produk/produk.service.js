@@ -32,8 +32,9 @@ const normalizeOptionalHistoryId = (value, fieldName) =>
     : normalizeHistoryId(value, fieldName);
 
 const normalizeHistoryDate = (value) => {
-  if (value instanceof Date && !Number.isNaN(value.getTime()))
-    return value.toISOString().slice(0, 10);
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    value = `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+  }
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
     throw invalidPriceHistory("Tanggal harga tidak valid.");
   const parsed = new Date(`${value}T00:00:00.000Z`);
