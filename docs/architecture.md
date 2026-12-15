@@ -126,7 +126,13 @@ The v2 API currently covers:
 
 ## Authentication And Role Switching
 
-`POST /api/login` is public. Routes registered after `verifyToken` require a valid JWT. Login tokens include the user's active `peran`, its `rank` and `keteranganperan`, company context, and a signed `can_switch_role` claim that is true only for accounts whose saved role is `super`.
+`POST /api/login` is public. Routes registered after `verifyToken` require a valid JWT. Accounts can have multiple assigned roles, stored in `user_roles`; migration `20261215120000_create_user_roles.js` backfills each existing `user.peran`. Keep `user.peran` as the primary role and ensure it remains assigned, preserving existing consumers. Login tokens include the primary active `peran`, its `rank` and `keteranganperan`, `assigned_roles`, company context, and `requires_role_selection` for accounts with more than one assigned role. The signed `can_switch_role` claim remains true only when the account's primary role is `super`.
+
+The authenticated `GET /api/auth/role-switch/assigned` endpoint returns the current account's assigned roles. `POST /api/auth/role-switch/assigned` accepts `{ "peran": "admin" }`, verifies that the requested role is currently assigned to the authenticated account, and issues a token with that active role. It preserves user and company identity and token expiration and clears `requires_role_selection`. A single-role account does not need to use this endpoint.
+
+User creation and editing update the assigned-role relation transactionally with the primary `user.peran`. The account editor sends extra roles as `peran_tambahan`; the backend always includes the primary role in the stored assignments. Requests from the account editor are checked against the authenticated actor's rank before any assigned role is stored.
+
+On `PUT /api/user`, only an authenticated session whose active role is `super` can change a non-super account's password without the current password. Changing a super account's password always requires a valid current password; other roles cannot bypass this check.
 
 The authenticated `POST /api/auth/role-switch` endpoint accepts a JSON body such as:
 
@@ -148,6 +154,8 @@ with the updated username while preserving the active session context and
 original expiration.
 
 Role-switch service tests can be run with `node --test src/modules/auth/role-switch.service.test.js`. The general `npm test` script remains a placeholder.
+Assigned-role persistence validation can be tested with
+`node --test repositories/user-role-assignments.test.js`.
 
 ## File Uploads And Static Assets
 

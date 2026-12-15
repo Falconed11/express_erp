@@ -45,6 +45,45 @@ export const createRoleSwitchService =
     return { token: signToken(claims, secret) };
   };
 
+export const createAssignedRoleSelectionService = ({
+  getAssignedRoleOptions = Model.getAssignedRoleOptions,
+  getAssignedRoleByName = Model.getAssignedRoleByName,
+  secret = process.env.JWT_SECRET,
+  signToken = jwt.sign,
+} = {}) => ({
+  async list({ user }) {
+    if (!user?.id) {
+      throw createHttpError(401, "Autentikasi diperlukan");
+    }
+
+    return getAssignedRoleOptions(user.id);
+  },
+
+  async select({ user, peran }) {
+    if (!user?.id) {
+      throw createHttpError(401, "Autentikasi diperlukan");
+    }
+    if (typeof peran !== "string" || !peran.trim()) {
+      throw createHttpError(400, "Peran tujuan wajib dipilih");
+    }
+
+    const role = await getAssignedRoleByName(user.id, peran.trim());
+    if (!role) {
+      throw createHttpError(403, "Peran tidak ditetapkan untuk akun ini");
+    }
+
+    const claims = {
+      ...user,
+      peran: role.nama,
+      rank: role.rank,
+      keteranganperan: role.keterangan,
+      requires_role_selection: false,
+    };
+
+    return { token: signToken(claims, secret) };
+  },
+});
+
 export const createCompanySwitchService = ({
   getCompanyOptions = Model.getCompanyOptions,
   getCompanyById = Model.getCompanyById,
@@ -84,4 +123,5 @@ export const createCompanySwitchService = ({
 });
 
 export const switchRole = createRoleSwitchService();
+export const assignedRoleSelection = createAssignedRoleSelectionService();
 export const companySwitch = createCompanySwitchService();

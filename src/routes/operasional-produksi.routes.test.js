@@ -7,6 +7,15 @@ const listHandler = router.stack.find(
   ({ route }) => route?.path === "/",
 ).route.stack[0].handle;
 
+test("does not expose legacy operational record mutations", () => {
+  const hasMutationRoute = router.stack.some(
+    ({ route }) =>
+      route?.methods?.post || route?.methods?.put || route?.methods?.delete,
+  );
+
+  assert.equal(hasMutationRoute, false);
+});
+
 const invokeList = async ({ query = {}, user }) => {
   const response = {
     statusCode: 200,

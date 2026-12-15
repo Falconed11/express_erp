@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import jwt from "jsonwebtoken";
 import {
+  createAssignedRoleSelectionService,
   createCompanySwitchService,
   createRoleSwitchService,
 } from "./role-switch.service.js";
@@ -34,6 +35,56 @@ const createService = ({ accountRole = "super", role = null } = {}) =>
     getAccountRoleById: async () => accountRole,
     getRoleByName: async () => role,
   });
+
+const createAssignedRoleService = ({
+  roles = [
+    { nama: "admin", rank: 2, keterangan: "Administrator" },
+    { nama: "sales", rank: 5, keterangan: "Sales" },
+  ],
+} = {}) =>
+  createAssignedRoleSelectionService({
+    secret,
+    getAssignedRoleOptions: async () => roles,
+    getAssignedRoleByName: async (_userId, roleName) =>
+      roles.find((role) => role.nama === roleName) ?? null,
+  });
+
+test("selects only an assigned role while preserving session claims and expiry", async () => {
+  const user = createUser({
+    peran: "admin",
+    assigned_roles: ["admin", "sales"],
+    requires_role_selection: true,
+  });
+  const service = createAssignedRoleService();
+
+  const { token } = await service.select({ user, peran: "sales" });
+  const selectedUser = jwt.verify(token, secret);
+
+  assert.equal(selectedUser.id, user.id);
+  assert.equal(selectedUser.peran, "sales");
+  assert.equal(selectedUser.rank, 5);
+  assert.equal(selectedUser.keteranganperan, "Sales");
+  assert.deepEqual(selectedUser.assigned_roles, ["admin", "sales"]);
+  assert.equal(selectedUser.requires_role_selection, false);
+  assert.equal(selectedUser.can_switch_role, true);
+  assert.equal(selectedUser.exp, user.exp);
+});
+
+test("rejects assigned-role selection for roles not assigned to the account", async () => {
+  const service = createAssignedRoleService();
+
+  await assert.rejects(
+    service.select({ user: createUser(), peran: "owner" }),
+    { statusCode: 403 },
+  );
+});
+
+test("lists roles for the authenticated account and requires authentication", async () => {
+  const service = createAssignedRoleService();
+
+  assert.equal((await service.list({ user: createUser() })).length, 2);
+  await assert.rejects(service.list({ user: null }), { statusCode: 401 });
+});
 
 test("switches role while preserving identity, company, and token expiry", async () => {
   const user = createUser();

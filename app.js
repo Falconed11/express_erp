@@ -1939,13 +1939,13 @@ app.get("/api/user", async (req, res) => {
 });
 app.post("/api/user", async (req, res) => {
   const _result = await user
-    .create(req.body)
+    .create({ ...req.body, actor: req.user })
     .then((_result) => res.json({ message: "user berhasil ditambahkan" }))
     .catch((e) => res.status(400).json({ message: e.message }));
 });
 app.put("/api/user", async (req, res) => {
   const _result = await user
-    .update(req.body)
+    .update({ ...req.body, actor: req.user })
     .then((_result) => res.json({ message: "user berhasil diubah" }))
     .catch((e) => res.status(400).json({ message: e.message }));
 });

@@ -9,8 +9,10 @@ const saltRounds = +process.env.SALT_ROUNDS;
 const table = "user";
 
 const SUPER_ROLE = "super";
-const HIGH_ROLES = ["super", "owner"];
 const _MAX_RANK = 10;
+
+const canResetPasswordWithoutCurrentPassword = (actorRole, targetRole) =>
+  actorRole === SUPER_ROLE && targetRole !== SUPER_ROLE;
 
 const hashPassword = (password) => {
   return new Promise((resolve, reject) => {
@@ -56,6 +58,87 @@ const translateUsernameConflict = (error) => {
   throw error;
 };
 
+const normalizeAssignedRoles = (extraRoles, primaryRole) => {
+  if (typeof primaryRole !== "string" || !primaryRole.trim()) {
+    throw new Error("Peran utama wajib dipilih");
+  }
+
+  const primary = primaryRole.trim();
+  if (extraRoles !== undefined && !Array.isArray(extraRoles)) {
+    throw new Error("Daftar peran tambahan tidak valid");
+  }
+  const normalizedExtras = (extraRoles ?? []).map((role) => {
+    if (typeof role !== "string" || !role.trim() || role.trim().length > 20) {
+      throw new Error("Daftar peran tambahan tidak valid");
+    }
+    return role.trim();
+  });
+  const roles = [...new Set([primary, ...normalizedExtras])];
+  if (roles.includes(SUPER_ROLE) && roles.length > 1) {
+    throw new Error("Akun super hanya dapat memiliki satu peran");
+  }
+
+  return roles;
+};
+
+const withTransaction = async (callback) => {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await callback(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+};
+
+const assertAssignedRolesExist = async (
+  connection,
+  roles,
+  { actor, enforceRank = false } = {},
+) => {
+  const placeholders = roles.map(() => "?").join(", ");
+  const [rows] = await connection.execute(
+    `SELECT nama, rank FROM peran WHERE nama IN (${placeholders})`,
+    roles,
+  );
+  if (rows.length !== roles.length) {
+    throw new Error("Satu atau beberapa peran tidak ditemukan");
+  }
+  if (enforceRank) assertRoleRanksAllowed(rows, actor);
+};
+
+const replaceAssignedRoles = async (connection, userId, roles) => {
+  await connection.execute("DELETE FROM user_roles WHERE id_user = ?", [
+    userId,
+  ]);
+  await connection.execute(
+    `INSERT INTO user_roles (id_user, peran) VALUES ${roles
+      .map(() => "(?, ?)")
+      .join(", ")}`,
+    roles.flatMap((role) => [userId, role]),
+  );
+};
+
+const assertRoleRanksAllowed = (roles, actor) => {
+  const actorRank = Number(actor?.rank);
+  if (!actor?.id || !Number.isFinite(actorRank)) {
+    throw new Error("Autentikasi pengguna tidak valid");
+  }
+  if (
+    roles.some(
+      (role) =>
+        !Number.isFinite(Number(role.rank)) || Number(role.rank) <= actorRank,
+    )
+  ) {
+    throw new Error("Anda tidak memiliki izin untuk menetapkan peran ini");
+  }
+};
+
 const login = async ({ username, password, id_perusahaan }) => {
   if (!id_perusahaan) throw new Error("Perusahaan wajib dipilih");
   const sql = `Select u.*, p.rank, p.keterangan keteranganperan, k.nama From ${table} u 
@@ -91,6 +174,16 @@ const login = async ({ username, password, id_perusahaan }) => {
   );
   if (companies.length === 0) throw new Error("Perusahaan tidak ditemukan");
 
+  const [assignedRoles] = await pool.execute(
+    "SELECT peran FROM user_roles WHERE id_user = ? ORDER BY peran",
+    [user.id],
+  );
+  if (assignedRoles.length === 0) {
+    throw new Error("Akun ini belum memiliki peran yang ditetapkan");
+  }
+
+  user.assigned_roles = assignedRoles.map((role) => role.peran);
+  user.requires_role_selection = user.assigned_roles.length > 1;
   user.id_perusahaan = Number(id_perusahaan);
   user.can_switch_role = user.peran === SUPER_ROLE;
 
@@ -120,19 +213,56 @@ const list = async ({ id = 0, peran = "", rank = "" }) => {
 
   const [rows] = await pool.execute(sql, values);
   console.log(rows);
-  return rows;
+  if (rows.length === 0) return rows;
+
+  const placeholders = rows.map(() => "?").join(", ");
+  const [assignedRoles] = await pool.execute(
+    `SELECT id_user, peran FROM user_roles WHERE id_user IN (${placeholders}) ORDER BY peran`,
+    rows.map((row) => row.id),
+  );
+  const rolesByUser = new Map();
+  for (const role of assignedRoles) {
+    const roles = rolesByUser.get(role.id_user) ?? [];
+    roles.push(role.peran);
+    rolesByUser.set(role.id_user, roles);
+  }
+
+  return rows.map((row) => ({
+    ...row,
+    perans: rolesByUser.get(row.id) ?? [row.peran],
+  }));
 };
 
-const create = async ({ username, password, peran, id_karyawan = null }) => {
+const create = async ({
+  username,
+  password,
+  peran,
+  peran_tambahan,
+  perans,
+  actor,
+  id_karyawan = null,
+}) => {
   username = normalizeUsername(username);
+  peran = typeof peran === "string" ? peran.trim() : peran;
+  const extraRoles = peran_tambahan ?? perans;
+  const assignedRoles = normalizeAssignedRoles(extraRoles, peran);
+  const enforceRank = peran_tambahan !== undefined || perans !== undefined;
   await assertUsernameAvailable(username);
   const hash = await hashPassword(password);
-  const sql = `insert into ${table} (username, password, peran, id_karyawan) values (?,?,?,?)`;
-  const values = [username, hash, peran, id_karyawan];
 
   try {
-    const [result] = await pool.execute(sql, values);
-    return result;
+    return await withTransaction(async (connection) => {
+      await assertAssignedRolesExist(connection, assignedRoles, {
+        actor,
+        enforceRank,
+      });
+      const [result] = await connection.execute(
+        `insert into ${table} (username, password, peran, id_karyawan) values (?,?,?,?)`,
+        [username, hash, peran, id_karyawan],
+      );
+      await replaceAssignedRoles(connection, result.insertId, assignedRoles);
+      return result;
+    });
   } catch (error) {
     translateUsernameConflict(error);
   }
@@ -143,45 +273,60 @@ const update = async ({
   username,
   password,
   peran,
+  peran_tambahan,
+  perans,
+  actor,
   passwordlama,
   srcusername: _srcusername,
-  srcperan,
   id_karyawan = null,
 }) => {
   username = normalizeUsername(username);
+  peran = typeof peran === "string" ? peran.trim() : peran;
+  const extraRoles = peran_tambahan ?? perans;
+  const assignedRoles = normalizeAssignedRoles(extraRoles, peran);
+  const enforceRank = peran_tambahan !== undefined || perans !== undefined;
   await assertUsernameAvailable(username, id);
 
   const [rows] = await pool.execute(
-    `Select password From ${table} Where id=?`,
+    `Select password, peran From ${table} Where id=?`,
     [id],
   );
   if (rows.length === 0) {
     throw new Error("Username tidak ditemukan");
   }
 
-  const oldHash = rows[0].password;
-  const oldPasswordMatches = await bcrypt.compare(passwordlama, oldHash);
-  if (!oldPasswordMatches && !HIGH_ROLES.includes(srcperan)) {
-    throw new Error("Password lama tidak sesuai");
-  }
-
   if (password) {
-    const newHash = await hashPassword(password);
-    const sql = `update ${table} set username=?, password=?, peran=?, id_karyawan=? where id=?`;
-    const values = [username, newHash, peran, id_karyawan, id];
-    try {
-      const [result] = await pool.execute(sql, values);
-      return result;
-    } catch (error) {
-      translateUsernameConflict(error);
+    const oldPasswordMatches =
+      typeof passwordlama === "string" &&
+      passwordlama.length > 0 &&
+      (await bcrypt.compare(passwordlama, rows[0].password));
+    const canResetWithoutCurrentPassword =
+      canResetPasswordWithoutCurrentPassword(actor?.peran, rows[0].peran);
+
+    if (!oldPasswordMatches && !canResetWithoutCurrentPassword) {
+      throw new Error("Password lama tidak sesuai");
     }
   }
 
-  const sql = `update ${table} set username=?, peran=?, id_karyawan=? where id=?`;
-  const values = [username, peran, id_karyawan, id];
+  const newHash = password ? await hashPassword(password) : null;
   try {
-    const [result] = await pool.execute(sql, values);
-    return result;
+    return await withTransaction(async (connection) => {
+      await assertAssignedRolesExist(connection, assignedRoles, {
+        actor,
+        enforceRank,
+      });
+      const [result] = newHash
+        ? await connection.execute(
+            `update ${table} set username=?, password=?, peran=?, id_karyawan=? where id=?`,
+            [username, newHash, peran, id_karyawan, id],
+          )
+        : await connection.execute(
+            `update ${table} set username=?, peran=?, id_karyawan=? where id=?`,
+            [username, peran, id_karyawan, id],
+          );
+      await replaceAssignedRoles(connection, id, assignedRoles);
+      return result;
+    });
   } catch (error) {
     translateUsernameConflict(error);
   }
@@ -232,4 +377,14 @@ const destroy = async ({ id }) => {
   return result;
 };
 
-module.exports = { list, create, update, destroy, login, changeUsername };
+module.exports = {
+  list,
+  create,
+  update,
+  destroy,
+  login,
+  changeUsername,
+  normalizeAssignedRoles,
+  assertRoleRanksAllowed,
+  canResetPasswordWithoutCurrentPassword,
+};

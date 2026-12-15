@@ -16,6 +16,30 @@ export const getRoleByName = async (roleName) => {
   return rows[0] ?? null;
 };
 
+export const getAssignedRoleOptions = async (userId) => {
+  const [rows] = await pool.execute(
+    `SELECT p.nama, p.rank, p.keterangan
+     FROM user_roles ur
+     INNER JOIN peran p ON p.nama = ur.peran
+     WHERE ur.id_user = ?
+     ORDER BY p.rank, p.nama`,
+    [userId],
+  );
+  return rows;
+};
+
+export const getAssignedRoleByName = async (userId, roleName) => {
+  const [rows] = await pool.execute(
+    `SELECT p.nama, p.rank, p.keterangan
+     FROM user_roles ur
+     INNER JOIN peran p ON p.nama = ur.peran
+     WHERE ur.id_user = ? AND ur.peran = ?
+     LIMIT 1`,
+    [userId, roleName],
+  );
+  return rows[0] ?? null;
+};
+
 export const getCompanyOptions = async () => {
   const [rows] = await pool.execute(
     "SELECT id, nama FROM perusahaan ORDER BY nama, id",
