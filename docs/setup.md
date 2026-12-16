@@ -23,6 +23,7 @@ Recommended starting values:
 ```env
 PORT=3001
 DB_HOST=localhost
+DB_PORT=3306
 DB_USER=your_user
 DB_PASSWORD=your_password
 DB_DATABASE=erp
@@ -32,7 +33,7 @@ SALT_ROUNDS=10
 
 Notes:
 
-- the current code reads `DB_HOST`, `DB_USER`, `DB_PASSWORD`, and `DB_DATABASE`
+- the database configuration reads `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and `DB_DATABASE`
 - the server reads `process.env.PORT` and will fall back to `3001` if not provided
 - `MAIN_URL` and `SALT_ROUNDS` exist in the sample environment, but their usage should be confirmed per feature
 

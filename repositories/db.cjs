@@ -1,19 +1,11 @@
 const mysql = require("mysql2");
-require("dotenv").config();
+const dbConfig = require("../src/config/db-config.cjs");
 
 // Use a pool so startup does not depend on establishing one eager socket.
 // Existing repositories can keep using `query(...)` without code changes.
 const connection = mysql.createPool({
-  host: process.env.DB_HOST,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_DATABASE,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-  connectTimeout: 10000,
-  enableKeepAlive: true,
-  keepAliveInitialDelay: 0,
+  ...dbConfig.connection,
+  ...dbConfig.mysqlPoolOptions,
 });
 
 connection.on("error", (error) => {

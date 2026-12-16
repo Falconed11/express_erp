@@ -31,6 +31,7 @@ Create a `.env` in the project root. Example values:
 ```env
 PORT=3001
 DB_HOST=localhost
+DB_PORT=3306
 DB_USER=your_user
 DB_PASSWORD=your_password
 DB_DATABASE=erp

@@ -41,14 +41,15 @@ Responsibilities include:
 
 ### 2. Database Layer
 
-[src/config/db.js](/d:/project/express_erp/src/config/db.js) creates a shared MySQL connection pool using:
+[src/config/db-config.cjs](/d:/project/express_erp/src/config/db-config.cjs) is the canonical source for MySQL connection settings and pool options. It reads:
 
 - `DB_HOST`
+- `DB_PORT` (defaults to `3306`)
 - `DB_USER`
 - `DB_PASSWORD`
 - `DB_DATABASE`
 
-This pool is the main entry point for database access in the newer code.
+The ESM pool in [src/config/db.js](/d:/project/express_erp/src/config/db.js), legacy callback and promise pool adapters, and Knex configuration all derive their settings from this module. The adapters keep their existing APIs. MySQL2 and Knex still maintain separate pool instances, so their connection limits apply per pool rather than as one process-wide limit.
 
 ### 3. Legacy Repository Layer
 

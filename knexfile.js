@@ -1,4 +1,5 @@
 import connection from "./connection.js";
+import dbConfig from "./src/config/db-config.cjs";
 
 export const development = {
   client: "mysql2",
@@ -6,6 +7,7 @@ export const development = {
     ...connection,
     multipleStatements: true,
   },
+  pool: dbConfig.knexPool,
   migrations: {
     directory: "./migrations",
     stub: "./migration.stub",
