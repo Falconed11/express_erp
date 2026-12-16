@@ -80,5 +80,16 @@ const KeranjangProyekController = {
       { req, res, next },
     );
   },
+  async setSuratJalanSelection(req, res, next) {
+    defaultAsyncController(
+      async () =>
+        KeranjangProyekService.setSuratJalanSelection({
+          ...req.body,
+          id_proyek: req.params.idProyek,
+          user: req.user,
+        }),
+      { req, res, next },
+    );
+  },
 };
 export default KeranjangProyekController;

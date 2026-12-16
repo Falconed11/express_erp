@@ -18,7 +18,7 @@ const { recalculateRecapTax } = require("./rekapitulasiproyek-pajak.cjs");
 const table = "keranjangproyek";
 
 const list = async ({ id_proyek, instalasi, versi, id_perusahaan }) => {
-  const sql = `Select sp.id id_subproyek, sp.nama subproyek, kpr.nama kategoriproduk, kp.id id_keranjangproyek, kp.jumlah, kp.urutan, kp.hargamodal temphargamodal, kp.harga, kp.hargakustom, kp.instalasi, kp.showmerek, kp.showtipe, kp.keterangan, m.nama nmerek, v.nama nvendor, p.id id_produk, p.nama, p.stok, coalesce(psp.stok, 0) stok_perusahaan, p.tipe, p.hargamodal, p.hargajual, p.hargabatas, p.satuan, p.tanggal From ${table} kp
+  const sql = `Select sp.id id_subproyek, sp.nama subproyek, kpr.nama kategoriproduk, kp.id id_keranjangproyek, kp.jumlah, kp.urutan, kp.hargamodal temphargamodal, kp.harga, kp.hargakustom, kp.instalasi, kp.include_in_surat_jalan, kp.showmerek, kp.showtipe, kp.keterangan, m.nama nmerek, v.nama nvendor, p.id id_produk, p.nama, p.stok, coalesce(psp.stok, 0) stok_perusahaan, p.tipe, p.hargamodal, p.hargajual, p.hargabatas, p.satuan, p.tanggal From ${table} kp
   left join subproyek sp on kp.id_subproyek = sp.id 
   left join produk p on kp.id_produk = p.id 
   left join produkstokperusahaan psp on psp.id_produk = p.id and psp.id_perusahaan = ?
@@ -146,7 +146,7 @@ const createNewVersion = async ({ id_proyek, versi }) =>
     const targetVersion = Number(versionRows[0]?.next_version);
     const [sourceRows] = await conn.execute(
       `SELECT id, id_proyek, id_produk, jumlah, harga, instalasi, keterangan,
-              urutan
+              urutan, include_in_surat_jalan
        FROM ${table}
        WHERE id_proyek = ? AND versi = ?
        ORDER BY id`,
@@ -157,8 +157,9 @@ const createNewVersion = async ({ id_proyek, versi }) =>
     for (const row of sourceRows) {
       const [copyResult] = await conn.execute(
         `INSERT INTO ${table}
-           (id_proyek, id_produk, jumlah, harga, instalasi, keterangan, versi, urutan)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id_proyek, id_produk, jumlah, harga, instalasi, keterangan, versi,
+            urutan, include_in_surat_jalan)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.id_proyek,
           row.id_produk,
@@ -168,6 +169,7 @@ const createNewVersion = async ({ id_proyek, versi }) =>
           row.keterangan,
           targetVersion,
           row.urutan,
+          Boolean(row.include_in_surat_jalan),
         ],
       );
       basketIdMap.set(Number(row.id), Number(copyResult.insertId));

@@ -96,6 +96,32 @@ const Service = {
       updated_by: user?.id_karyawan ?? null,
     });
   },
+  async recalculateCompanyStock(id, user) {
+    assertCanManageCompanyStock(user);
+    const productId = Number(id);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      const error = new Error("ID produk tidak valid.");
+      error.statusCode = 400;
+      throw error;
+    }
+    const companyId = Number(user?.id_perusahaan);
+    if (!Number.isInteger(companyId) || companyId <= 0) {
+      const error = new Error("Perusahaan pengguna tidak valid.");
+      error.statusCode = 400;
+      throw error;
+    }
+    const result = await productStockRepository.recalculateCompanyStock({
+      id_produk: productId,
+      id_perusahaan: companyId,
+      updated_by: user?.id_karyawan ?? null,
+    });
+    if (!result) {
+      const error = new Error("Produk tidak ditemukan.");
+      error.statusCode = 404;
+      throw error;
+    }
+    return result;
+  },
   createEntry(data, user) {
     const idPerusahaan = Number(user?.id_perusahaan ?? data?.id_perusahaan);
     if (!Number.isInteger(idPerusahaan) || idPerusahaan <= 0)
@@ -112,6 +138,16 @@ const Service = {
 function assertCanClaimStock(user) {
   if (!["admin", "owner", "super"].includes(user?.peran)) {
     const error = new Error("Anda tidak memiliki akses ke data ini.");
+    error.statusCode = 403;
+    throw error;
+  }
+}
+
+function assertCanManageCompanyStock(user) {
+  if (!["admin", "owner", "super"].includes(user?.peran)) {
+    const error = new Error(
+      "Hanya admin, owner, atau super yang dapat menghitung ulang stok perusahaan.",
+    );
     error.statusCode = 403;
     throw error;
   }

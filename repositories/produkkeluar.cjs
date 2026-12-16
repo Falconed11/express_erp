@@ -6,14 +6,25 @@ const {
 const { pool } = require("./db.2.0.0.cjs");
 const {
   adjust: adjustCompanyStock,
+  recalculateCompanyStockInTransaction,
   recordLoan: recordCompanyLoan,
 } = require("../src/modules/produk-stock/produk-stock.repository.cjs");
 const {
   createLoanJournals,
 } = require("../src/modules/produk-stock/produk-stock-journal.cjs");
 const { createPurchaseJournal } = require("./produkmasuk-jurnal.cjs");
+const {
+  hasExcessFractionDigits,
+  parseLocalizedQuantity,
+} = require("./produkkeluar-quantity.cjs");
 
 const OUTPUT_TABLE = "produkkeluar";
+
+const parseStockQuantity = (value, fieldName) => {
+  if (hasExcessFractionDigits(value))
+    throw new Error(`${fieldName} maksimal 2 angka desimal.`);
+  return parseLocalizedQuantity(value, fieldName);
+};
 
 const getCompanyForOutput = async (
   conn,
@@ -399,7 +410,8 @@ async function update(params) {
       ...rest
     } = params;
     const [existingRows] = await conn.execute(
-      `SELECT jenis_transaksi
+      `SELECT jenis_transaksi, id_produk, id_produkmasuk,
+              id_perusahaan, updated_by
        FROM ${OUTPUT_TABLE}
        WHERE id = ?
        FOR UPDATE`,
@@ -430,6 +442,7 @@ async function update(params) {
         id_produk,
         metodepengeluaran,
         jumlah: oldJumlah,
+        skipCompanyStockRecalculation: true,
         conn,
       });
       const result = await _createInTransaction({
@@ -442,6 +455,40 @@ async function update(params) {
         isSelected: true,
         conn,
       });
+
+      const oldProductId = existingRows[0]?.id_produk ?? id_produk;
+      const [oldStockRows] = await conn.execute(
+        "SELECT id_perusahaan FROM produkmasuk WHERE id = ?",
+        [existingRows[0]?.id_produkmasuk ?? id_produkmasuk],
+      );
+      const oldCompanyId =
+        existingRows[0]?.id_perusahaan ?? oldStockRows[0]?.id_perusahaan;
+      const newCompanyId = await getCompanyForOutput(conn, {
+        id_jurnal: _id_jurnal,
+        id_proyek: rest.id_proyek,
+        idproyek: rest.idproyek,
+        id_perusahaan: rest.id_perusahaan ?? oldCompanyId,
+      });
+      if (oldCompanyId != null) {
+        await recalculateCompanyStockInTransaction({
+          conn,
+          id_produk: oldProductId,
+          id_perusahaan: oldCompanyId,
+          updated_by: rest.updated_by ?? existingRows[0]?.updated_by ?? null,
+        });
+      }
+      if (
+        newCompanyId != null &&
+        (String(id_produk) !== String(oldProductId) ||
+          String(newCompanyId) !== String(oldCompanyId))
+      ) {
+        await recalculateCompanyStockInTransaction({
+          conn,
+          id_produk,
+          id_perusahaan: newCompanyId,
+          updated_by: rest.updated_by ?? null,
+        });
+      }
       return result;
     }
   });
@@ -532,10 +579,30 @@ async function _createInTransaction({
   assertTransaction(conn, "_createInTransaction");
   if (
     produkmasuk.length === 0 &&
-    (!sn || sn === 0) &&
-    (!jumlah || jumlah === 0)
-  )
-    throw new Error("Jumlah tidak boleh 0!");
+    Number(sn) !== 1 &&
+    hasExcessFractionDigits(jumlah)
+  ) {
+    throw new Error("Jumlah maksimal 2 angka desimal.");
+  }
+  jumlah = parseLocalizedQuantity(jumlah, "Jumlah");
+  if (jumlah < 0) throw new Error("Jumlah tidak boleh kurang dari 0!");
+  produkmasuk = produkmasuk.map((allocation) => ({
+    ...allocation,
+    jumlah: parseStockQuantity(
+      allocation.jumlah,
+      "Jumlah stok produk masuk",
+    ),
+  }));
+  if (produkmasuk.some(({ jumlah: quantity }) => quantity < 0)) {
+    throw new Error("Jumlah stok produk masuk tidak boleh kurang dari 0!");
+  }
+  if (
+    produkmasuk.length === 0 &&
+    Number(sn) !== 1 &&
+    jumlah <= 0
+  ) {
+    throw new Error("Jumlah harus lebih dari 0!");
+  }
   let [produkRows] = await conn.execute(
     `SELECT stok, satuan FROM produk WHERE id = ? FOR UPDATE`,
     [id_produk],
@@ -928,6 +995,7 @@ async function _deleteInTransaction({
   id_produkmasuk,
   id_produk,
   metodepengeluaran,
+  skipCompanyStockRecalculation = false,
   conn,
 }) {
   assertTransaction(conn, "_deleteInTransaction");
@@ -954,8 +1022,12 @@ async function _deleteInTransaction({
   id_produk = output.id_produk;
   metodepengeluaran = output.metodepengeluaran;
 
+  await conn.execute(`SELECT id, stok FROM produk WHERE id = ? FOR UPDATE`, [
+    id_produk,
+  ]);
+
   const [stockEntryRows] = await conn.execute(
-    `SELECT id, terbayar, id_produkmasuk_pinjaman_vendor
+    `SELECT id, terbayar, id_perusahaan, id_produkmasuk_pinjaman_vendor
      FROM produkmasuk
      WHERE id = ?
      FOR UPDATE`,
@@ -1096,10 +1168,6 @@ async function _deleteInTransaction({
     `SELECT id, keluar FROM produkmasuk WHERE id = ? FOR UPDATE`,
     [id_produkmasuk],
   );
-  // lock produk row
-  await conn.execute(`SELECT id, stok FROM produk WHERE id = ? FOR UPDATE`, [
-    id_produk,
-  ]);
 
   // Perform deletion and stock revert
   await conn.execute(`DELETE FROM ${OUTPUT_TABLE} WHERE id = ?`, [id]);
@@ -1131,16 +1199,28 @@ async function _deleteInTransaction({
     jumlah,
     id_produk,
   ]);
-  await adjustCompanyStock({
-    conn,
-    id_produk,
-    id_perusahaan:
-      vendorLoanSourceId != null && vendorLoanSourceCompanyId != null
-        ? vendorLoanSourceCompanyId
-        : output.id_perusahaan,
-    jumlah,
-    updated_by: output.updated_by,
-  });
+  const companyId =
+    vendorLoanSourceId != null && vendorLoanSourceCompanyId != null
+      ? vendorLoanSourceCompanyId
+      : (output.id_perusahaan ?? stockEntry.id_perusahaan);
+  if (companyId != null) {
+    if (skipCompanyStockRecalculation) {
+      await adjustCompanyStock({
+        conn,
+        id_produk,
+        id_perusahaan: companyId,
+        jumlah,
+        updated_by: output.updated_by,
+      });
+    } else {
+      await recalculateCompanyStockInTransaction({
+        conn,
+        id_produk,
+        id_perusahaan: companyId,
+        updated_by: output.updated_by,
+      });
+    }
+  }
 
   return { success: true };
 }

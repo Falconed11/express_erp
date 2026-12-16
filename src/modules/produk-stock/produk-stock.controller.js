@@ -16,6 +16,12 @@ const Controller = {
       next,
     });
   },
+  recalculateCompanyStock(req, res, next) {
+    defaultAsyncController(
+      () => Service.recalculateCompanyStock(req.params.id, req.user),
+      { req, res, next },
+    );
+  },
   listLoans(req, res, next) {
     defaultAsyncController(() => Service.listLoans(req.user), {
       req,

@@ -32,6 +32,63 @@ const adjust = async ({
   );
 };
 
+const recalculateCompanyStockInTransaction = async ({
+  conn,
+  id_produk,
+  id_perusahaan,
+  updated_by = null,
+}) => {
+  assertTransaction(conn, recalculateCompanyStockInTransaction.name);
+  const [productRows] = await conn.execute(
+    "SELECT id FROM produk WHERE id = ? FOR UPDATE",
+    [id_produk],
+  );
+  if (productRows.length === 0) return null;
+
+  const [stockEntries] = await conn.execute(
+    `SELECT id, jumlah, keluar, id_perusahaan
+     FROM produkmasuk
+     WHERE id_produk = ?
+     FOR UPDATE`,
+    [id_produk],
+  );
+  const stock = stockEntries.reduce((total, entry) => {
+    if (String(entry.id_perusahaan) !== String(id_perusahaan)) return total;
+    const quantity = Number(entry.jumlah);
+    const outgoing = Number(entry.keluar ?? 0);
+    if (!Number.isFinite(quantity) || !Number.isFinite(outgoing))
+      throw new Error("Jumlah stok masuk tidak valid.");
+    return total + quantity - outgoing;
+  }, 0);
+
+  await conn.execute(
+    `INSERT INTO produkstokperusahaan
+       (id_produk, id_perusahaan, stok, created_by, updated_by)
+     VALUES (?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       stok = VALUES(stok),
+       updated_by = COALESCE(VALUES(updated_by), updated_by),
+       updated_at = CURRENT_TIMESTAMP`,
+    [id_produk, id_perusahaan, stock, updated_by, updated_by],
+  );
+
+  return { id_produk, id_perusahaan, stok: stock };
+};
+
+const recalculateCompanyStock = ({
+  id_produk,
+  id_perusahaan,
+  updated_by = null,
+}) =>
+  withTransaction(pool, (conn) =>
+    recalculateCompanyStockInTransaction({
+      conn,
+      id_produk,
+      id_perusahaan,
+      updated_by,
+    }),
+  );
+
 const cancelOrphanLoan = async ({
   conn,
   id,
@@ -688,6 +745,8 @@ const revertReturn = async ({ id_return, id_perusahaan, updated_by = null }) =>
 
 module.exports = {
   adjust,
+  recalculateCompanyStock,
+  recalculateCompanyStockInTransaction,
   cancelOrphanLoanForCompany,
   claimUnclaimedEntry,
   deleteClosedLoansForProject,

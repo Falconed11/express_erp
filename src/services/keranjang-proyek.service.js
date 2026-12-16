@@ -51,5 +51,12 @@ const KeranjangProyekService = {
       updated_by: user?.id_karyawan ?? null,
     });
   },
+  async setSuratJalanSelection({ id_proyek, user, ...selection }) {
+    return KeranjangProyekComposite.setSuratJalanSelection({
+      ...selection,
+      id_proyek,
+      user,
+    });
+  },
 };
 export default KeranjangProyekService;

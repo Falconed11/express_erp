@@ -2,8 +2,10 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
   expandReplacementComponents,
+  copyForVersion,
   normalizeReplacementSelections,
   replace,
+  setSuratJalanSelection,
 } = require("./keranjangproyek-composite.cjs");
 
 const selections = [
@@ -132,6 +134,63 @@ const createTransactionPool = ({
   };
 };
 
+const createSelectionPool = ({
+  table = "keranjangproyek",
+  projectEmployee = 2,
+  projectProgress = 20,
+  row = {
+    id: 13,
+    id_proyek: 42,
+    versi: 3,
+    instalasi: 1,
+  },
+} = {}) => {
+  const statements = [];
+  let committed = false;
+  let rolledBack = false;
+  const connection = {
+    async beginTransaction() {},
+    async commit() {
+      committed = true;
+    },
+    async rollback() {
+      rolledBack = true;
+    },
+    release() {},
+    async execute(sql, values = []) {
+      const query = sql.replace(/\s+/g, " ").trim();
+      statements.push({ query, values });
+      if (query.startsWith("SELECT proyek.id_karyawan")) {
+        return [[
+          { id_karyawan: projectEmployee, progress: projectProgress },
+        ]];
+      }
+      if (
+        query.startsWith("SELECT id, id_proyek, versi, instalasi") &&
+        query.includes(`FROM ${table}`)
+      ) {
+        return [[row]];
+      }
+      if (query.startsWith(`UPDATE ${table} SET include_in_surat_jalan`)) {
+        return [{ affectedRows: 1 }];
+      }
+      return [[]];
+    },
+  };
+  return {
+    statements,
+    get committed() {
+      return committed;
+    },
+    get rolledBack() {
+      return rolledBack;
+    },
+    async getConnection() {
+      return connection;
+    },
+  };
+};
+
 test("replacement selection validation requires unique rows and a group", () => {
   assert.deepEqual(normalizeReplacementSelections(selections), selections);
   assert.throws(
@@ -149,6 +208,213 @@ test("replacement selection validation requires unique rows and a group", () => 
     ]),
     /gabungan yang akan digantikan/,
   );
+});
+
+test("Surat Jalan selection updates a version-scoped installation item", async () => {
+  const transactionPool = createSelectionPool();
+  const result = await setSuratJalanSelection(
+    {
+      id_proyek: 42,
+      versi: 3,
+      type: "item",
+      id: 13,
+      include_in_surat_jalan: true,
+      user: { id_karyawan: 2, rank: 30 },
+    },
+    transactionPool,
+  );
+
+  assert.deepEqual(result, { affectedRows: 1 });
+  assert.equal(transactionPool.committed, true);
+  assert.equal(transactionPool.rolledBack, false);
+  assert.ok(
+    transactionPool.statements.some(
+      ({ query, values }) =>
+        query.startsWith("UPDATE keranjangproyek SET include_in_surat_jalan") &&
+        values[0] === true &&
+        values[1] === 13,
+    ),
+  );
+  assert.equal(
+    transactionPool.statements.some(({ query }) =>
+      query.includes("proyek_penawaran_approval"),
+    ),
+    false,
+  );
+});
+
+test("Surat Jalan selection updates a composite group as one item", async () => {
+  const transactionPool = createSelectionPool({
+    table: "keranjangproyek_composite",
+  });
+  await setSuratJalanSelection(
+    {
+      id_proyek: 42,
+      versi: 3,
+      type: "composite",
+      id: 13,
+      include_in_surat_jalan: true,
+      user: { id_karyawan: 2, rank: 30 },
+    },
+    transactionPool,
+  );
+
+  assert.equal(transactionPool.committed, true);
+  assert.ok(
+    transactionPool.statements.some(({ query }) =>
+      query.startsWith(
+        "UPDATE keranjangproyek_composite SET include_in_surat_jalan",
+      ),
+    ),
+  );
+});
+
+test("Surat Jalan selection rejects rows outside the requested version", async () => {
+  const transactionPool = createSelectionPool({
+    row: {
+      id: 13,
+      id_proyek: 42,
+      versi: 2,
+      instalasi: 1,
+    },
+  });
+
+  await assert.rejects(
+    setSuratJalanSelection(
+      {
+        id_proyek: 42,
+        versi: 3,
+        type: "item",
+        id: 13,
+        include_in_surat_jalan: true,
+        user: { id_karyawan: 2, rank: 30 },
+      },
+      transactionPool,
+    ),
+    /Transaction rolled back/,
+  );
+  assert.equal(transactionPool.committed, false);
+  assert.equal(transactionPool.rolledBack, true);
+  assert.equal(
+    transactionPool.statements.some(({ query }) =>
+      query.startsWith("UPDATE keranjangproyek SET include_in_surat_jalan"),
+    ),
+    false,
+  );
+});
+
+test("Surat Jalan selection rejects equipment rows", async () => {
+  const transactionPool = createSelectionPool({
+    row: {
+      id: 13,
+      id_proyek: 42,
+      versi: 3,
+      instalasi: 0,
+    },
+  });
+
+  await assert.rejects(
+    setSuratJalanSelection(
+      {
+        id_proyek: 42,
+        versi: 3,
+        type: "item",
+        id: 13,
+        include_in_surat_jalan: true,
+        user: { id_karyawan: 2, rank: 30 },
+      },
+      transactionPool,
+    ),
+    /Transaction rolled back/,
+  );
+  assert.equal(transactionPool.committed, false);
+  assert.equal(transactionPool.rolledBack, true);
+});
+
+test("Surat Jalan selection rejects unauthorized users", async () => {
+  const transactionPool = createSelectionPool({ projectEmployee: 3 });
+
+  await assert.rejects(
+    setSuratJalanSelection(
+      {
+        id_proyek: 42,
+        versi: 3,
+        type: "item",
+        id: 13,
+        include_in_surat_jalan: true,
+        user: { id_karyawan: 2, rank: 30 },
+      },
+      transactionPool,
+    ),
+    /Transaction rolled back/,
+  );
+  assert.equal(transactionPool.committed, false);
+  assert.equal(transactionPool.rolledBack, true);
+});
+
+test("Surat Jalan selection remains editable after offer editing closes", async () => {
+  const transactionPool = createSelectionPool({
+    projectEmployee: 2,
+    projectProgress: 100,
+  });
+
+  await setSuratJalanSelection(
+    {
+      id_proyek: 42,
+      versi: 3,
+      type: "item",
+      id: 13,
+      include_in_surat_jalan: true,
+      user: { id_karyawan: 2, rank: 30 },
+    },
+    transactionPool,
+  );
+
+  assert.equal(transactionPool.committed, true);
+});
+
+test("composite Surat Jalan selection is copied into the next version", async () => {
+  const statements = [];
+  const connection = {
+    async execute(sql, values = []) {
+      const query = sql.replace(/\s+/g, " ").trim();
+      statements.push({ query, values });
+      if (query.startsWith("SELECT id, instalasi, id_subproyek")) {
+        return [[
+          {
+            id: 7,
+            instalasi: 1,
+            id_subproyek: null,
+            nama: "Instalasi",
+            jumlah: 1,
+            satuan: "set",
+            urutan: 0,
+            include_in_surat_jalan: 1,
+          },
+        ]];
+      }
+      if (query.startsWith("INSERT INTO keranjangproyek_composite ")) {
+        return [{ insertId: 99 }];
+      }
+      if (query.startsWith("SELECT id_keranjangproyek, urutan")) {
+        return [[{ id_keranjangproyek: 13, urutan: 0 }]];
+      }
+      return [{ affectedRows: 1 }];
+    },
+  };
+
+  await copyForVersion(connection, {
+    id_proyek: 42,
+    sourceVersion: 3,
+    targetVersion: 4,
+    basketIdMap: new Map([[13, 31]]),
+  });
+
+  const insert = statements.find((statement) =>
+    statement.query.startsWith("INSERT INTO keranjangproyek_composite "),
+  );
+  assert.match(insert.query, /include_in_surat_jalan/);
+  assert.equal(insert.values[8], true);
 });
 
 test("replacement expansion preserves per-set and standalone quantities", () => {
@@ -216,6 +482,52 @@ test("replacement expansion preserves per-set fractional quantities", () => {
 
   assert.equal(expanded[0].jumlah, 3);
   assert.equal(expanded[1].jumlah, 5);
+});
+
+test("Surat Jalan selection migration is idempotent and reversible", async () => {
+  const { up, down } = await import(
+    "../migrations/20261216090000_add_surat_jalan_selection_to_proyek_items.js"
+  );
+  const columns = new Set();
+  const defaults = new Map();
+  let alterCalls = 0;
+  const knex = {
+    schema: {
+      async hasColumn(tableName, columnName) {
+        return columns.has(`${tableName}.${columnName}`);
+      },
+      async alterTable(tableName, callback) {
+        alterCalls += 1;
+        callback({
+          boolean(columnName) {
+            const definition = {
+              notNullable() {
+                return definition;
+              },
+              defaultTo(value) {
+                defaults.set(`${tableName}.${columnName}`, value);
+                columns.add(`${tableName}.${columnName}`);
+                return definition;
+              },
+            };
+            return definition;
+          },
+          dropColumn(columnName) {
+            columns.delete(`${tableName}.${columnName}`);
+          },
+        });
+      },
+    },
+  };
+
+  await up(knex);
+  assert.equal(columns.size, 2);
+  assert.deepEqual([...defaults.values()], [false, false]);
+  await up(knex);
+  assert.equal(alterCalls, 2);
+
+  await down(knex);
+  assert.equal(columns.size, 0);
 });
 
 test("quantity migration rollback refuses fractional data", async () => {

@@ -26,6 +26,31 @@ const normalizeScope = ({ id_proyek, versi, instalasi }) => {
   return { id_proyek: projectId, versi: version, instalasi: installation };
 };
 
+const normalizeSuratJalanSelection = ({
+  id_proyek,
+  versi,
+  type,
+  id,
+  include_in_surat_jalan,
+}) => {
+  const scope = normalizeScope({ id_proyek, versi, instalasi: 1 });
+  const entityId = Number(id);
+  if (
+    !["item", "composite"].includes(type) ||
+    !Number.isInteger(entityId) ||
+    entityId <= 0 ||
+    typeof include_in_surat_jalan !== "boolean"
+  ) {
+    throw new Error("Pilihan produk Surat Jalan tidak valid.");
+  }
+  return {
+    ...scope,
+    type,
+    id: entityId,
+    include_in_surat_jalan,
+  };
+};
+
 const normalizeQuantity = (value) => {
   const quantity = Number(value);
   if (!Number.isFinite(quantity) || quantity <= 0) {
@@ -141,16 +166,7 @@ const expandReplacementComponents = (
   return expanded;
 };
 
-const assertCompositeEditor = async (conn, idProyek, user) => {
-  const [rows] = await conn.execute(
-    `SELECT proyek.id_karyawan, statusproyek.progress
-     FROM proyek
-     JOIN statusproyek ON statusproyek.id = proyek.id_statusproyek
-     WHERE proyek.id = ?`,
-    [idProyek],
-  );
-  const project = rows[0];
-  if (!project) throw new Error("Proyek tidak ditemukan.");
+const assertProjectAssignment = (project, user) => {
   const rank = Number(user?.rank);
   const isHighRole =
     user?.rank != null && Number.isFinite(rank) && rank <= 20;
@@ -161,12 +177,35 @@ const assertCompositeEditor = async (conn, idProyek, user) => {
     error.statusCode = 403;
     throw error;
   }
+};
+
+const getProjectEditorRecord = async (conn, idProyek) => {
+  const [rows] = await conn.execute(
+    `SELECT proyek.id_karyawan, statusproyek.progress
+     FROM proyek
+     JOIN statusproyek ON statusproyek.id = proyek.id_statusproyek
+     WHERE proyek.id = ?`,
+    [idProyek],
+  );
+  const project = rows[0];
+  if (!project) throw new Error("Proyek tidak ditemukan.");
+  return project;
+};
+
+const assertCompositeEditor = async (conn, idProyek, user) => {
+  const project = await getProjectEditorRecord(conn, idProyek);
+  assertProjectAssignment(project, user);
   const progress = Number(project.progress);
   if (!Number.isFinite(progress) || progress < 10 || progress >= 100) {
     const error = new Error("Penawaran tidak dapat diubah pada status proyek ini.");
     error.statusCode = 403;
     throw error;
   }
+};
+
+const assertSuratJalanEditor = async (conn, idProyek, user) => {
+  const project = await getProjectEditorRecord(conn, idProyek);
+  assertProjectAssignment(project, user);
 };
 
 const validateSubProject = async (conn, idProyek, idSubProject) => {
@@ -245,6 +284,7 @@ const list = async ({ id_proyek, versi, instalasi }) => {
             cg.id_subproyek, sp.nama AS subproyek, cg.nama AS composite_nama,
             cg.jumlah AS composite_jumlah, cg.satuan AS composite_satuan,
             cg.urutan AS composite_urutan,
+            cg.include_in_surat_jalan,
             kp.id AS id_keranjangproyek, kp.id_subproyek AS component_id_subproyek,
             kp.jumlah, ci.urutan AS component_urutan,
             kp.hargamodal AS temphargamodal, kp.harga,
@@ -278,6 +318,7 @@ const list = async ({ id_proyek, versi, instalasi }) => {
         jumlah: Number(row.composite_jumlah),
         satuan: row.composite_satuan,
         urutan: row.composite_urutan,
+        include_in_surat_jalan: Boolean(row.include_in_surat_jalan),
         components: [],
       };
       groups.set(row.id_composite, group);
@@ -908,12 +949,55 @@ const reorder = async ({
   });
 };
 
+const setSuratJalanSelection = async (
+  { id_proyek, versi, type, id, include_in_surat_jalan, user },
+  transactionPool = pool,
+) => {
+  const selection = normalizeSuratJalanSelection({
+    id_proyek,
+    versi,
+    type,
+    id,
+    include_in_surat_jalan,
+  });
+  const table = selection.type === "item" ? basketTable : groupTable;
+
+  return withTransaction(transactionPool, async (conn) => {
+    await assertSuratJalanEditor(conn, selection.id_proyek, user);
+    const [rows] = await conn.execute(
+      `SELECT id, id_proyek, versi, instalasi
+       FROM ${table}
+       WHERE id = ?
+       FOR UPDATE`,
+      [selection.id],
+    );
+    const row = rows[0];
+    if (
+      !row ||
+      Number(row.id_proyek) !== selection.id_proyek ||
+      Number(row.versi) !== selection.versi ||
+      Number(row.instalasi) !== 1
+    ) {
+      throw new Error("Produk instalasi tidak ditemukan di Surat Jalan ini.");
+    }
+
+    const [result] = await conn.execute(
+      `UPDATE ${table}
+       SET include_in_surat_jalan = ?
+       WHERE id = ?`,
+      [selection.include_in_surat_jalan, selection.id],
+    );
+    return result;
+  });
+};
+
 const copyForVersion = async (
   conn,
   { id_proyek, sourceVersion, targetVersion, basketIdMap },
 ) => {
   const [groups] = await conn.execute(
-    `SELECT id, instalasi, id_subproyek, nama, jumlah, satuan, urutan
+    `SELECT id, instalasi, id_subproyek, nama, jumlah, satuan, urutan,
+            include_in_surat_jalan
      FROM ${groupTable}
      WHERE id_proyek = ? AND versi = ?
      ORDER BY id`,
@@ -923,8 +1007,8 @@ const copyForVersion = async (
     const [result] = await conn.execute(
       `INSERT INTO ${groupTable}
          (id_proyek, versi, instalasi, id_subproyek, nama, jumlah, satuan,
-          urutan)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          urutan, include_in_surat_jalan)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id_proyek,
         targetVersion,
@@ -934,6 +1018,7 @@ const copyForVersion = async (
         group.jumlah,
         group.satuan,
         group.urutan,
+        Boolean(group.include_in_surat_jalan),
       ],
     );
     const [components] = await conn.execute(
@@ -963,6 +1048,7 @@ module.exports = {
   update,
   destroy,
   reorder,
+  setSuratJalanSelection,
   copyForVersion,
   normalizeReplacementSelections,
   expandReplacementComponents,

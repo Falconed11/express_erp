@@ -16,6 +16,10 @@ router.post(
   "/:idProyek/composites/reorder",
   KeranjangProyekController.reorderComposite,
 );
+router.patch(
+  "/:idProyek/surat-jalan-selection",
+  KeranjangProyekController.setSuratJalanSelection,
+);
 router.put(
   "/:idProyek/composites/:id",
   KeranjangProyekController.updateComposite,

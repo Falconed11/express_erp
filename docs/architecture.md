@@ -115,6 +115,7 @@ The v2 API currently covers:
 - COA, COA subtype, COA type
 - perusahaan
 - proyek
+- produk-stock, including company-scoped stock balance recalculation
 - pembayaran proyek
 - pengeluaran proyek
 - operasional kantor
@@ -123,6 +124,13 @@ The v2 API currently covers:
 - jenis and golongan instansi
 - jenis proyek
 - keranjang proyek
+
+The authenticated `POST /api/v2/produk-stock/products/:id/recalculate-company-stock`
+operation recalculates one product's balance for the user's active company.
+It is restricted to `admin`, `owner`, and `super`, and uses the remaining
+`produkmasuk` quantities (`SUM(jumlah - COALESCE(keluar, 0))`) as its source.
+Operational-production stock delete and edit mutations reconcile affected
+company balances from the same source within their transaction.
 
 ## Authentication And Role Switching
 
