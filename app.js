@@ -166,6 +166,7 @@ import { createAttendanceRouter } from "./src/modules/attendance/attendance.rout
 
 import errorMiddleware from "./src/middlewares/error.middleware.js";
 import verifyToken from "./src/middlewares/auth.middleware.js";
+import { requireProjectDeleteRole } from "./src/middlewares/project-delete.middleware.js";
 
 // app.use((req, res, next) => {
 //   if (req.is("application/json")) {
@@ -655,7 +656,7 @@ app.put("/api/proyek", async (req, res) => {
     .then((_result) => res.json({ message: "Proyek berhasil diubah" }))
     .catch((e) => res.status(e.statusCode || 400).json({ message: e.message }));
 });
-app.delete("/api/proyek", async (req, res) => {
+app.delete("/api/proyek", requireProjectDeleteRole, async (req, res) => {
   proyek
     .destroy(req.body)
     .then((_result) => res.json({ message: "Proyek berhasil dihapus" }))
@@ -1407,7 +1408,7 @@ app.put("/api/proyek", async (req, res) => {
     .then((_result) => res.json({ message: "Proyek berhasil diubah" }))
     .catch((e) => res.status(e.statusCode || 400).json({ message: e.message }));
 });
-app.delete("/api/proyek", async (req, res) => {
+app.delete("/api/proyek", requireProjectDeleteRole, async (req, res) => {
   proyek
     .destroy(req.body)
     .then((_result) => res.json({ message: "Proyek berhasil dihapus" }))
