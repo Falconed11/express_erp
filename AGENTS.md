@@ -87,3 +87,4 @@ Keep API changes compatible with the Next.js frontend, its existing data-fetchin
 - Run the relevant migration or API checks after changes.
 - Verify both successful and failure paths for changed endpoints.
 - Preserve compatibility with the existing legacy API unless the change explicitly requires otherwise.
+- In Windows PowerShell, if `npm` is blocked because it resolves to `npm.ps1`, use `npm.cmd` for the same command (for example, `npm.cmd test`); do not change the execution policy just to run npm.
