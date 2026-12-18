@@ -20,9 +20,9 @@ const create = ({
   harga,
   keterangan,
 }) => {
-  const sql = `insert into ${table} (id_karyawan, id_proyek, id_kategori, tanggal ,harga, keterangan) values ('${id_karyawan}','${id_proyek}','${id_kategori}','${tanggal}','${harga}','${keterangan}')`;
+  const sql = `insert into ${table} (id_karyawan, id_proyek, id_kategori, tanggal, harga, keterangan) values (?,?,?,?,?,?)`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [id_karyawan, id_proyek, id_kategori, tanggal, harga, keterangan], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });
@@ -38,9 +38,9 @@ const update = ({
   harga,
   keterangan,
 }) => {
-  const sql = `update ${table} set id_karyawan='${id_karyawan}', id_proyek='${id_proyek}', id_kategori='${id_kategori}', tanggal='${tanggal}', harga='${harga}', keterangan='${keterangan}' where id=${id}`;
+  const sql = `update ${table} set id_karyawan=?, id_proyek=?, id_kategori=?, tanggal=?, harga=?, keterangan=? where id=?`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [id_karyawan, id_proyek, id_kategori, tanggal, harga, keterangan, id], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });
@@ -48,9 +48,9 @@ const update = ({
 };
 
 const destroy = ({ id }) => {
-  const sql = `delete from ${table} where id = ${id}`;
+  const sql = `delete from ${table} where id=?`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [id], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });

@@ -107,6 +107,19 @@ const parseCoordinate = (value, label, min, max) => {
 };
 
 const parseLocation = (payload) => {
+  const hasLatitude = payload?.latitude !== null && payload?.latitude !== undefined;
+  const hasLongitude =
+    payload?.longitude !== null && payload?.longitude !== undefined;
+  if (!hasLatitude && !hasLongitude) {
+    if (payload?.accuracy_m !== null && payload?.accuracy_m !== undefined) {
+      throw httpError("Akurasi GPS memerlukan koordinat.");
+    }
+    return { latitude: null, longitude: null, accuracy: null };
+  }
+  if (!hasLatitude || !hasLongitude) {
+    throw httpError("Latitude dan longitude harus diisi bersama.");
+  }
+
   const accuracy =
     payload?.accuracy_m === null || payload?.accuracy_m === undefined
       ? null

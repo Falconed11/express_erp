@@ -125,8 +125,13 @@ export const generateDefaultCRUDModel = (
             validFilters[key] = otherFilters[key];
           }
         } else if (effectiveKey.includes(".")) {
-          // Always allow filters that explicitly specify a table
-          validFilters[key] = otherFilters[key];
+          const allowedAliasedColumns = Object.values(filterAliases);
+          if (
+            allowedAliasedColumns.includes(effectiveKey) ||
+            validFilterColumns.includes(effectiveKey)
+          ) {
+            validFilters[key] = otherFilters[key];
+          }
         } else if (validFilterColumns.length === 0) {
           // If no validFilterColumns specified, allow all (backward compatibility)
           validFilters[key] = otherFilters[key];
@@ -155,6 +160,18 @@ export const generateDefaultCRUDModel = (
       function buildFilterSqlAndValues(otherFilters, filterAliases) {
         const filterSqlParts = [];
         const filterValues = [];
+        const allowedOperators = new Map([
+          ["=", "="],
+          ["!=", "!="],
+          ["<>", "<>"],
+          [">", ">"],
+          [">=", ">="],
+          ["<", "<"],
+          ["<=", "<="],
+          ["like", "LIKE"],
+          ["in", "IN"],
+          ["not in", "NOT IN"],
+        ]);
         for (const key of Object.keys(otherFilters)) {
           const rawValue = otherFilters[key];
           const effectiveKey = filterAliases[key] || key;
@@ -162,8 +179,17 @@ export const generateDefaultCRUDModel = (
           let column = effectiveKey;
           if (effectiveKey.includes(".")) {
             const parts = effectiveKey.split(".");
+            if (
+              parts.length !== 2 ||
+              !/^[A-Za-z_][A-Za-z0-9_]*$/.test(parts[0]) ||
+              !/^[A-Za-z_][A-Za-z0-9_]*$/.test(parts[1])
+            ) {
+              throw new Error("Filter column is not valid.");
+            }
             table = parts[0];
-            column = parts.slice(1).join(".");
+            column = parts[1];
+          } else if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(column)) {
+            throw new Error("Filter column is not valid.");
           }
 
           // Support custom operator and value/values
@@ -197,11 +223,16 @@ export const generateDefaultCRUDModel = (
               Object.prototype.hasOwnProperty.call(rawValue, "value"))
           ) {
             // If the filter value is an object with a 'values' array or a 'value' property
-            const objTable = rawValue.table || table;
-            const objColumn = rawValue.column || column;
-            const operator =
+            const objTable = table;
+            const objColumn = column;
+            const operatorKey = (
               rawValue.operator ||
-              (Array.isArray(rawValue.values) ? "IN" : "=");
+              (Array.isArray(rawValue.values) ? "IN" : "=")
+            ).toString().trim().toLowerCase();
+            const operator = allowedOperators.get(operatorKey);
+            if (!operator) {
+              throw new Error("Filter operator is not supported.");
+            }
             if (Array.isArray(rawValue.values)) {
               const hasNullValue = rawValue.values.some(
                 (value) => value === null || value === undefined,

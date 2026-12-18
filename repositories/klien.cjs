@@ -13,9 +13,9 @@ const list = () => {
 };
 
 const create = ({ nama, alamat }) => {
-  const sql = `insert into ${table} (nama, alamat) values ('${nama}','${alamat}')`;
+  const sql = `insert into ${table} (nama, alamat) values (?,?)`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [nama, alamat], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });
@@ -23,9 +23,9 @@ const create = ({ nama, alamat }) => {
 };
 
 const update = ({ id, nama, alamat }) => {
-  const sql = `update ${table} set nama='${nama}', alamat='${alamat}' where id=${id}`;
+  const sql = `update ${table} set nama=?, alamat=? where id=?`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [nama, alamat, id], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });
@@ -33,9 +33,9 @@ const update = ({ id, nama, alamat }) => {
 };
 
 const destroy = ({ id }) => {
-  const sql = `delete from ${table} where id = ${id}`;
+  const sql = `delete from ${table} where id=?`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [id], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });

@@ -1972,7 +1972,7 @@ app.put("/api/user/username", async (req, res) => {
 });
 app.delete("/api/user", async (req, res) => {
   user
-    .destroy(req.body)
+    .destroy({ ...req.body, actor: req.user })
     .then((_result) => res.json({ message: "user berhasil dihapus" }))
     .catch((e) => res.status(400).json({ message: e.message }));
 });

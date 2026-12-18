@@ -96,7 +96,7 @@ test("employee status identifies late check-in and missing checkout", async () =
   assert.deepEqual(afterHoursResult.warnings, ["late", "missing_checkout"]);
 });
 
-test("check-in requires captured coordinates and records server Jakarta time", async () => {
+test("check-in accepts missing GPS and records server Jakarta time", async () => {
   let inserted;
   const service = createAttendanceService(
     createModel({
@@ -108,18 +108,49 @@ test("check-in requires captured coordinates and records server Jakarta time", a
     { now: () => new Date("2026-12-11T01:03:04.000Z") },
   );
 
-  await assert.rejects(
-    service.checkIn({}, employee),
-    /Latitude tidak valid/,
-  );
   const record = await service.checkIn(
-    { latitude: -6.2, longitude: 106.8, accuracy_m: 12 },
+    {},
     employee,
   );
   assert.equal(inserted.check_in_at, "2026-12-11 08:03:04");
-  assert.equal(inserted.check_in_latitude, -6.2);
-  assert.equal(inserted.check_in_accuracy_m, 12);
+  assert.equal(inserted.check_in_latitude, null);
+  assert.equal(inserted.check_in_longitude, null);
+  assert.equal(inserted.check_in_accuracy_m, null);
   assert.equal(record.status, "checked_in");
+});
+
+test("check-in records GPS coordinates when available", async () => {
+  let inserted;
+  const service = createAttendanceService(
+    createModel({
+      createRecord: async (record) => {
+        inserted = record;
+        return { ...record, id: 10 };
+      },
+    }),
+    { now: () => new Date("2026-12-11T01:03:04.000Z") },
+  );
+
+  await service.checkIn(
+    { latitude: -6.2, longitude: 106.8, accuracy_m: 12 },
+    employee,
+  );
+  assert.equal(inserted.check_in_latitude, -6.2);
+  assert.equal(inserted.check_in_longitude, 106.8);
+  assert.equal(inserted.check_in_accuracy_m, 12);
+});
+
+test("rejects incomplete or invalid optional GPS coordinates", async () => {
+  const service = createAttendanceService(createModel());
+
+  await assert.rejects(
+    service.checkIn({ latitude: -6.2 }, employee),
+    /Latitude dan longitude harus diisi bersama/,
+  );
+  await assert.rejects(
+    service.checkIn({ accuracy_m: 10 }, employee),
+    /Akurasi GPS memerlukan koordinat/,
+  );
 });
 
 test("a concurrent duplicate check-in becomes a conflict", async () => {
@@ -140,7 +171,7 @@ test("a concurrent duplicate check-in becomes a conflict", async () => {
   );
 });
 
-test("check-out requires GPS and records the server time", async () => {
+test("check-out accepts missing GPS and records the server time", async () => {
   let submitted;
   const service = createAttendanceService(
     createModel({
@@ -161,14 +192,43 @@ test("check-out requires GPS and records the server time", async () => {
     { now: () => new Date("2026-12-11T10:15:20.000Z") },
   );
 
-  const result = await service.checkOut(
+  const result = await service.checkOut({}, employee);
+  assert.equal(submitted.checkOutAt, "2026-12-11 17:15:20");
+  assert.equal(submitted.latitude, null);
+  assert.equal(submitted.longitude, null);
+  assert.equal(submitted.accuracy, null);
+  assert.equal(submitted.updatedBy, 12);
+  assert.equal(result.status, "complete");
+});
+
+test("check-out records GPS coordinates when available", async () => {
+  let submitted;
+  const service = createAttendanceService(
+    createModel({
+      checkOut: async (value) => {
+        submitted = value;
+        return {
+          id: 5,
+          attendance_date: value.date,
+          check_in_at: `${value.date} 08:00:00`,
+          check_out_at: value.checkOutAt,
+          check_out_latitude: value.latitude,
+          check_out_longitude: value.longitude,
+          office_start_snapshot: "09:00:00",
+          is_holiday_snapshot: 0,
+        };
+      },
+    }),
+    { now: () => new Date("2026-12-11T10:15:20.000Z") },
+  );
+
+  await service.checkOut(
     { latitude: -6.21, longitude: 106.81, accuracy_m: 8 },
     employee,
   );
-  assert.equal(submitted.checkOutAt, "2026-12-11 17:15:20");
   assert.equal(submitted.latitude, -6.21);
-  assert.equal(submitted.updatedBy, 12);
-  assert.equal(result.status, "complete");
+  assert.equal(submitted.longitude, 106.81);
+  assert.equal(submitted.accuracy, 8);
 });
 
 test("only managers can change the schedule and holidays", async () => {

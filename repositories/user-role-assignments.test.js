@@ -56,3 +56,17 @@ test("only allows assigned roles below the authenticated actor's rank", () => {
   );
 });
 
+test("rank-checks a privileged primary role without additional roles", async () => {
+  const connection = {
+    execute: async () => [[{ nama: "super", rank: 1 }]],
+  };
+
+  await assert.rejects(
+    userRepository.assertAssignedRolesExist(connection, ["super"], {
+      id: 8,
+      rank: 2,
+    }),
+    /Anda tidak memiliki izin untuk menetapkan peran ini/,
+  );
+});
+

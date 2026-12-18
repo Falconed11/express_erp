@@ -14,8 +14,8 @@ const list = async () => {
 
 const create = async ({ nama }) => {
   if (!nama) throw new Error("Nama wajib diisi!");
-  const sql = `insert into ${table} (nama) values ('${nama}')`;
-  const values = [];
+  const sql = `insert into ${table} (nama) values (?)`;
+  const values = [nama];
   const [res] = await pool.execute(sql, values);
   return res;
 };

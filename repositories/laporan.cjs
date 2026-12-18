@@ -1,15 +1,25 @@
 const connection = require("./db.cjs");
 
 const totalOperasional = ({ monthyear, startDate, endDate }) => {
-  const sql = `select * from kategorioperasionalkantor k left join (Select k.nama kategori, DATE_FORMAT(o.tanggal, '%m-%Y') tanggal, sum(o.biaya) biaya From operasionalkantor o left join kategorioperasionalkantor k on o.id_kategorioperasionalkantor = k.id where 1=1 ${
-    monthyear ? `and DATE_FORMAT(o.tanggal, '%m-%Y')='${monthyear}'` : ""
-  } ${startDate ? `and tanggal>='${startDate}'` : ""} ${
-    endDate ? `and tanggal<='${endDate}'` : ""
-  } group by ${
+  const conditions = [];
+  const values = [];
+  if (monthyear) {
+    conditions.push("and DATE_FORMAT(o.tanggal, '%m-%Y')=?");
+    values.push(monthyear);
+  }
+  if (startDate) {
+    conditions.push("and o.tanggal>=?");
+    values.push(startDate);
+  }
+  if (endDate) {
+    conditions.push("and o.tanggal<=?");
+    values.push(endDate);
+  }
+  const sql = `select * from kategorioperasionalkantor k left join (Select k.nama kategori, DATE_FORMAT(o.tanggal, '%m-%Y') tanggal, sum(o.biaya) biaya From operasionalkantor o left join kategorioperasionalkantor k on o.id_kategorioperasionalkantor = k.id where 1=1 ${conditions.join(" ")} group by ${
     monthyear ? "DATE_FORMAT(o.tanggal, '%m-%Y')," : ""
   } k.id) s on k.nama = s.kategori order by k.nama`;
   return new Promise((resolve, _reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, values, (err, res) => {
       console.log(err);
       if (!res) res = [];
       resolve(res);

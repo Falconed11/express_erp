@@ -18,16 +18,16 @@ const list = ({ id, start, end }) => {
 };
 
 const create = ({ user, instansi, tanggal, id_karyawan }) => {
-  let sql = `select id_kustom from ${table} where DATE_FORMAT(tanggal, '%Y') = DATE_FORMAT('${tanggal}', '%Y') order by id_kustom desc limit 1`;
+  let sql = `select id_kustom from ${table} where DATE_FORMAT(tanggal, '%Y') = DATE_FORMAT(?, '%Y') order by id_kustom desc limit 1`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [tanggal], (err, res) => {
       if (err) reject(err);
       let id_kustom = 1;
       if (res.length > 0) {
         id_kustom = res[0].id_kustom + 1;
       }
-      sql = `insert into ${table} (id_kustom, user, instansi, tanggal, id_karyawan) values ('${id_kustom}', '${user}', '${instansi}', '${tanggal}', '${id_karyawan}')`;
-      connection.query(sql, (err, res) => {
+      sql = `insert into ${table} (id_kustom, user, instansi, tanggal, id_karyawan) values (?,?,?,?,?)`;
+      connection.query(sql, [id_kustom, user, instansi, tanggal, id_karyawan], (err, res) => {
         if (err) reject(err);
         resolve(res);
       });
@@ -36,9 +36,9 @@ const create = ({ user, instansi, tanggal, id_karyawan }) => {
 };
 
 const update = ({ id, user, instansi, tanggal, id_karyawan }) => {
-  const sql = `update ${table} set user='${user}', instansi='${instansi}', tanggal='${tanggal}', id_karyawan='${id_karyawan}' where id=${id}`;
+  const sql = `update ${table} set user=?, instansi=?, tanggal=?, id_karyawan=? where id=?`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [user, instansi, tanggal, id_karyawan, id], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });
@@ -46,9 +46,9 @@ const update = ({ id, user, instansi, tanggal, id_karyawan }) => {
 };
 
 const destroy = ({ id }) => {
-  const sql = `delete from ${table} where id = ${id}`;
+  const sql = `delete from ${table} where id=?`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [id], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });

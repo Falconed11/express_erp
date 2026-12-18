@@ -99,7 +99,7 @@ const withTransaction = async (callback) => {
 const assertAssignedRolesExist = async (
   connection,
   roles,
-  { actor, enforceRank = false } = {},
+  actor,
 ) => {
   const placeholders = roles.map(() => "?").join(", ");
   const [rows] = await connection.execute(
@@ -109,7 +109,7 @@ const assertAssignedRolesExist = async (
   if (rows.length !== roles.length) {
     throw new Error("Satu atau beberapa peran tidak ditemukan");
   }
-  if (enforceRank) assertRoleRanksAllowed(rows, actor);
+  assertRoleRanksAllowed(rows, actor);
 };
 
 const replaceAssignedRoles = async (connection, userId, roles) => {
@@ -246,16 +246,12 @@ const create = async ({
   peran = typeof peran === "string" ? peran.trim() : peran;
   const extraRoles = peran_tambahan ?? perans;
   const assignedRoles = normalizeAssignedRoles(extraRoles, peran);
-  const enforceRank = peran_tambahan !== undefined || perans !== undefined;
   await assertUsernameAvailable(username);
   const hash = await hashPassword(password);
 
   try {
     return await withTransaction(async (connection) => {
-      await assertAssignedRolesExist(connection, assignedRoles, {
-        actor,
-        enforceRank,
-      });
+      await assertAssignedRolesExist(connection, assignedRoles, actor);
       const [result] = await connection.execute(
         `insert into ${table} (username, password, peran, id_karyawan) values (?,?,?,?)`,
         [username, hash, peran, id_karyawan],
@@ -284,7 +280,6 @@ const update = async ({
   peran = typeof peran === "string" ? peran.trim() : peran;
   const extraRoles = peran_tambahan ?? perans;
   const assignedRoles = normalizeAssignedRoles(extraRoles, peran);
-  const enforceRank = peran_tambahan !== undefined || perans !== undefined;
   await assertUsernameAvailable(username, id);
 
   const [rows] = await pool.execute(
@@ -311,10 +306,7 @@ const update = async ({
   const newHash = password ? await hashPassword(password) : null;
   try {
     return await withTransaction(async (connection) => {
-      await assertAssignedRolesExist(connection, assignedRoles, {
-        actor,
-        enforceRank,
-      });
+      await assertAssignedRolesExist(connection, assignedRoles, actor);
       const [result] = newHash
         ? await connection.execute(
             `update ${table} set username=?, password=?, peran=?, id_karyawan=? where id=?`,
@@ -364,13 +356,31 @@ const changeUsername = async ({ id, username, currentPassword }) => {
   return { username };
 };
 
-const destroy = async ({ id }) => {
+const destroy = async ({ id, actor }) => {
   if (id == -1) throw new Error("Tidak bisa menghapus user super");
-  const res = await pool.execute(`Select peran From ${table} Where id=?`, [id]);
-  if (res.length === 0) throw new Error("User tidak ditemukan");
-  const selected = res[0];
-  if (selected.peran === "super")
+  const [rows] = await pool.execute(
+    `SELECT
+       u.peran AS primary_role,
+       primary_role.rank AS primary_rank,
+       COALESCE(ur.peran, u.peran) AS nama,
+       p.rank
+     FROM ${table} u
+     LEFT JOIN user_roles ur ON ur.id_user = u.id
+     LEFT JOIN peran primary_role ON primary_role.nama = u.peran
+     LEFT JOIN peran p ON p.nama = COALESCE(ur.peran, u.peran)
+     WHERE u.id = ?`,
+    [id],
+  );
+  if (rows.length === 0) throw new Error("User tidak ditemukan");
+  const targetRoles = [
+    ...rows.map(({ nama, rank }) => ({ nama, rank })),
+    { nama: rows[0].primary_role, rank: rows[0].primary_rank },
+  ];
+  if (targetRoles.some((role) => role.nama === SUPER_ROLE)) {
     throw new Error("Tidak bisa menghapus user super");
+  }
+  assertRoleRanksAllowed(targetRoles, actor);
+
   const sql = `delete from ${table} where id = ?`;
   const values = [id];
   const [result] = await pool.execute(sql, values);
@@ -385,6 +395,7 @@ module.exports = {
   login,
   changeUsername,
   normalizeAssignedRoles,
+  assertAssignedRolesExist,
   assertRoleRanksAllowed,
   canResetPasswordWithoutCurrentPassword,
 };

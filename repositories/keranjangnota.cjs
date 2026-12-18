@@ -24,10 +24,11 @@ const table = "keranjangnota";
 // };
 const list = ({ id_nota }) => {
   const sql = `Select n.id id_keranjangnota, n.jumlah, n.harga hargakustom, p.* From ${table} n left join produk p on n.id_produk = p.id where 1=1 ${
-    id_nota ? `and id_nota=${id_nota}` : ""
+    id_nota ? "and n.id_nota=?": ""
   }`;
+  const values = id_nota ? [id_nota] : [];
   return new Promise((resolve, _reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, values, (err, res) => {
       if (!res) res = [];
       resolve(res);
     });
@@ -35,9 +36,9 @@ const list = ({ id_nota }) => {
 };
 
 const create = ({ id_produk, id_nota, jumlah, harga }) => {
-  const sql = `insert into ${table} (id_produk, id_nota, jumlah, harga) values ('${id_produk}', '${id_nota}', '${jumlah}', '${harga}')`;
+  const sql = `insert into ${table} (id_produk, id_nota, jumlah, harga) values (?,?,?,?)`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [id_produk, id_nota, jumlah, harga], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });
@@ -60,9 +61,9 @@ const create = ({ id_produk, id_nota, jumlah, harga }) => {
 // };
 
 const update = ({ id, jumlah, harga }) => {
-  const sql = `update ${table} set jumlah = ${jumlah}, harga = ${harga} where id=${id}`;
+  const sql = `update ${table} set jumlah=?, harga=? where id=?`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [jumlah, harga, id], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });
@@ -70,9 +71,9 @@ const update = ({ id, jumlah, harga }) => {
 };
 
 const destroy = ({ id }) => {
-  const sql = `delete from ${table} where id = ${id}`;
+  const sql = `delete from ${table} where id=?`;
   return new Promise((resolve, reject) => {
-    connection.query(sql, (err, res) => {
+    connection.query(sql, [id], (err, res) => {
       if (err) reject(err);
       resolve(res);
     });
