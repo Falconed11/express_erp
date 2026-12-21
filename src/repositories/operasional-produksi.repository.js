@@ -106,6 +106,7 @@ const listProjectExpenses = (scope) => {
 
 export const buildCompanyPageQueries = (idPerusahaan, filters) => {
   const journalRows = listHppJournals({ idPerusahaan })
+    .leftJoin("instansi as institution", "institution.id", "project.id_instansi")
     .clearSelect()
     .select(
       db.raw("'journal' as record_type"),
@@ -126,6 +127,9 @@ export const buildCompanyPageQueries = (idPerusahaan, filters) => {
       db.raw("NULL as id_produkmasuk"),
       db.raw("NULL as metodepengeluaran"),
       "project.nama as nama_proyek",
+      db.raw(
+        "COALESCE(institution.nama, project.instansi_kustom) as instansi",
+      ),
       db.raw(`(
         SELECT GROUP_CONCAT(DISTINCT fund_coa.nama SEPARATOR ', ')
         FROM transaksi AS fund_transaction
@@ -147,6 +151,7 @@ export const buildCompanyPageQueries = (idPerusahaan, filters) => {
     );
 
   const expenseRows = listProjectExpenses({ idPerusahaan })
+    .leftJoin("instansi as institution", "institution.id", "project.id_instansi")
     .clearSelect()
     .select(
       db.raw("'expense' as record_type"),
@@ -167,6 +172,9 @@ export const buildCompanyPageQueries = (idPerusahaan, filters) => {
       "pk.id_produkmasuk",
       "pk.metodepengeluaran",
       "project.nama as nama_proyek",
+      db.raw(
+        "COALESCE(institution.nama, project.instansi_kustom) as instansi",
+      ),
       db.raw(`(
         SELECT GROUP_CONCAT(DISTINCT fund_coa.nama SEPARATOR ', ')
         FROM transaksi AS fund_transaction
@@ -212,6 +220,7 @@ export const buildCompanyPageQueries = (idPerusahaan, filters) => {
       applyFilters(fromRecords())
         .select("records.id_proyek")
         .min({ nama_proyek: "records.nama_proyek" })
+        .min({ instansi: "records.instansi" })
         .count({ record_count: "*" })
         .sum({
           total_harga: db.raw(
@@ -233,11 +242,16 @@ export const buildCompanyPageQueries = (idPerusahaan, filters) => {
         .from(projectGroups().as("project_groups"))
         .count({ total: "*" })
         .first(),
+      summary: db
+        .from(projectGroups().as("project_groups"))
+        .sum({ total_harga: "project_groups.total_harga" })
+        .first(),
       rows: db
         .from(projectGroups().as("project_groups"))
         .select(
           "project_groups.id_proyek",
           "project_groups.nama_proyek",
+          "project_groups.instansi",
           "project_groups.record_count",
           "project_groups.total_harga",
         )
@@ -250,6 +264,21 @@ export const buildCompanyPageQueries = (idPerusahaan, filters) => {
 
   return {
     count: applyFilters(fromRecords()).count({ total: "*" }).first(),
+    summary: applyFilters(fromRecords())
+      .sum({
+        total_harga: db.raw(
+          "CASE WHEN ?? = ? THEN COALESCE(??, 0) ELSE COALESCE(??, 0) * COALESCE(??, ??, 0) END",
+          [
+            "records.record_type",
+            "journal",
+            "records.nominal",
+            "records.jumlah",
+            "records.hargapengeluaran",
+            "records.hargamodal",
+          ],
+        ),
+      })
+      .first(),
     rows: applyFilters(fromRecords())
       .select(
         "records.record_type",
@@ -270,6 +299,7 @@ export const buildCompanyPageQueries = (idPerusahaan, filters) => {
         "records.metodepengeluaran",
         "records.nama_proyek",
         "records.sumber_dana",
+        "records.instansi",
         "records.id_kustom",
         "records.nama",
         "records.tipe",
@@ -313,11 +343,16 @@ const list = (idProyek) => listByScope({ idProyek });
 const listForCompany = (idPerusahaan) => listByScope({ idPerusahaan });
 const listForCompanyPage = async (idPerusahaan, filters) => {
   const queries = buildCompanyPageQueries(idPerusahaan, filters);
-  const [rows, count] = await Promise.all([
+  const [rows, count, summary] = await Promise.all([
     queries.rows,
     queries.count,
+    queries.summary,
   ]);
-  return { data: rows, total: Number(count?.total || 0) };
+  return {
+    data: rows,
+    total: Number(count?.total || 0),
+    summary: { totalHarga: Number(summary?.total_harga || 0) },
+  };
 };
 
 const total = async (idProyek) => {

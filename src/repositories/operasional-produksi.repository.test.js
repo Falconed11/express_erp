@@ -13,12 +13,17 @@ test("builds database-side filters, count, stable order, and pagination", () => 
   });
   const dataQuery = queries.rows.toSQL();
   const countQuery = queries.count.toSQL();
+  const summaryQuery = queries.summary.toSQL();
 
   assert.match(dataQuery.sql, /union all/i);
   assert.match(dataQuery.sql, /records`.`tanggal` >= \?/);
   assert.match(dataQuery.sql, /records`.`tanggal` <= \?/);
   assert.match(dataQuery.sql, /records`.`id_proyek` = \?/);
   assert.match(dataQuery.sql, /records`.`record_type` = \?/);
+  assert.match(
+    dataQuery.sql,
+    /COALESCE\(institution\.nama, project\.instansi_kustom\) as instansi/i,
+  );
   assert.match(
     dataQuery.sql,
     /order by `records`.`tanggal` desc, `records`.`record_sort_id` desc/i,
@@ -33,6 +38,8 @@ test("builds database-side filters, count, stable order, and pagination", () => 
   assert.match(countQuery.sql, /records`.`id_proyek` = \?/);
   assert.match(countQuery.sql, /limit \?/i);
   assert.equal(countQuery.bindings.at(-1), 1);
+  assert.match(summaryQuery.sql, /sum\(case when/i);
+  assert.match(summaryQuery.sql, /records`.`id_proyek` = \?/i);
 });
 
 test("aggregates filtered rows per project before paginating project summaries", () => {
@@ -47,6 +54,7 @@ test("aggregates filtered rows per project before paginating project summaries",
   });
   const dataQuery = queries.rows.toSQL();
   const countQuery = queries.count.toSQL();
+  const summaryQuery = queries.summary.toSQL();
   const filterIndex = dataQuery.sql.lastIndexOf(
     "where `records`.`tanggal` >= ?",
   );
@@ -63,6 +71,7 @@ test("aggregates filtered rows per project before paginating project summaries",
   assert.match(dataQuery.sql, /where `records`.`tanggal` >= \?/i);
   assert.match(dataQuery.sql, /and `records`.`id_proyek` = \?/i);
   assert.match(dataQuery.sql, /min\(`records`.`nama_proyek`\) as `nama_proyek`/i);
+  assert.match(dataQuery.sql, /min\(`records`.`instansi`\) as `instansi`/i);
   assert.match(dataQuery.sql, /group by `records`.`id_proyek`/i);
   assert.ok(filterIndex > -1 && filterIndex < groupByIndex);
   assert.ok(
@@ -77,4 +86,5 @@ test("aggregates filtered rows per project before paginating project summaries",
   assert.match(countQuery.sql, /count\(\*\)/i);
   assert.match(countQuery.sql, /records`.`id_proyek` = \?/i);
   assert.match(countQuery.sql, /group by `records`.`id_proyek`/i);
+  assert.match(summaryQuery.sql, /sum\(`project_groups`.`total_harga`\)/i);
 });
