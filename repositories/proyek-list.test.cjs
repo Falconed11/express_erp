@@ -45,3 +45,19 @@ test("rejects invalid completed-paid filter values", async () => {
     /Filter Tampilkan Selesai Lunas tidak valid/,
   );
 });
+
+test("company filter includes matching and no-company projects", async () => {
+  const query = await captureProjectListQuery({ id_perusahaan: 7 });
+
+  assert.match(
+    query,
+    /and \(p\.id_perusahaan=\? or p\.id_perusahaan is null\)/i,
+  );
+});
+
+test("omitted company filter does not add company scope", async () => {
+  const query = await captureProjectListQuery({});
+
+  assert.doesNotMatch(query, /p\.id_perusahaan=\?/i);
+  assert.doesNotMatch(query, /p\.id_perusahaan is null/i);
+});

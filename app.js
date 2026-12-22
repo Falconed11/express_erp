@@ -1111,7 +1111,12 @@ app.delete("/api/perusahaan", async (req, res) => {
 
 // pembayaranproyek
 app.get("/api/pembayaranproyek", async (req, res) => {
-  const list = pembayaranproyek.list(req.query);
+  const list = pembayaranproyek.list({
+    ...req.query,
+    id_perusahaan: req.user
+      ? (req.user.id_perusahaan ?? undefined)
+      : req.query.id_perusahaan,
+  });
   res.json(await list);
 });
 app.get("/api/totalpembayaranproyek", async (req, res) => {
@@ -1355,7 +1360,12 @@ app.delete("/api/produkkeluar", async (req, res) => {
 // proyek
 app.get("/api/proyek", async (req, res) => {
   const _list = proyek
-    .list(req.query)
+    .list({
+      ...req.query,
+      id_perusahaan: req.user
+        ? (req.user.id_perusahaan ?? undefined)
+        : req.query.id_perusahaan,
+    })
     .then((result) => res.json(result))
     .catch((e) => {
       writeApiLog("handler_error", {

@@ -5,7 +5,11 @@ const HPP_FORM_NAME = "HPP";
 const applyProjectScope = (query, { idProyek, idPerusahaan }) =>
   idProyek != null
     ? query.where("project.id", idProyek)
-    : query.where("project.id_perusahaan", idPerusahaan);
+    : query.where((scopeQuery) => {
+        scopeQuery
+          .where("project.id_perusahaan", idPerusahaan)
+          .orWhereNull("project.id_perusahaan");
+      });
 
 const listHppJournals = (scope) => {
   const query = db("jurnal as j")
@@ -367,10 +371,29 @@ const total = async (idProyek) => {
     })
     .where("j.id_proyek", idProyek)
     .andWhere("jf.nama", HPP_FORM_NAME)
+    .whereNotExists(function () {
+      this.select(db.raw("1"))
+        .from("produkkeluar as stock_output")
+        .whereRaw("stock_output.id_jurnal = j.id");
+    })
     .sum({ total: "debit.amount" })
     .first();
 
-  return { total: Number(journalTotal?.total || 0) };
+  const expenseTotal = await db("pengeluaranproyek as pp")
+    .leftJoin("produk as p", "p.id", "pp.id_produk")
+    .where("pp.id_proyek", idProyek)
+    .sum({
+      total: db.raw(
+        "COALESCE(pp.jumlah, 0) * COALESCE(pp.harga, p.hargamodal, 0)",
+      ),
+    })
+    .first();
+
+  return {
+    total:
+      Number(journalTotal?.total || 0) +
+      Number(expenseTotal?.total || 0),
+  };
 };
 
 export default { list, listForCompany, listForCompanyPage, total };

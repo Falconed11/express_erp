@@ -99,7 +99,24 @@ const list = async ({
           ELSE p.tanggal_penawaran
         END)`
       : `p.${sort}`;
-  const sql = `Select p.*, COUNT(*) OVER () AS totalrows, jp.nama jenisproyek, sp.nama statusproyek, sp.progress, k.nama namakaryawan, pr.nama namaperusahaan, concat('/logo/', pr.logo) logoperusahaan, pr.deskripsi deskripsiperusahaan, pr.alamat alamatperusahaan, pr.kontak kontakperusahaan, i.nama instansi, i.swasta, i.kota, sum(pp.nominal) totalpembayaranproyek, mp.jumlahbarangkeluar, mp.pengeluaranproyek, kp.totalmodal, kp.totalpenawaran
+  const sql = `Select p.*, COUNT(*) OVER () AS totalrows, jp.nama jenisproyek, sp.nama statusproyek, sp.progress, k.nama namakaryawan, pr.nama namaperusahaan, concat('/logo/', pr.logo) logoperusahaan, pr.deskripsi deskripsiperusahaan, pr.alamat alamatperusahaan, pr.kontak kontakperusahaan, i.nama instansi, i.swasta, i.kota, sum(pp.nominal) totalpembayaranproyek, mp.jumlahbarangkeluar, mp.pengeluaranproyek, kp.totalmodal, kp.totalpenawaran,
+  coalesce((
+    select sum(debit.amount)
+    from jurnal hpp_jurnal
+    join jurnal_form hpp_form on hpp_form.id=hpp_jurnal.id_jurnal_form
+    join transaksi debit on debit.id_jurnal=hpp_jurnal.id and debit.tipe=1
+    where hpp_jurnal.id_proyek=p.id
+      and hpp_form.nama='HPP'
+      and not exists (
+        select 1 from produkkeluar stock_output
+        where stock_output.id_jurnal=hpp_jurnal.id
+      )
+  ),0) + coalesce((
+    select sum(expense.jumlah*coalesce(expense.harga, expense_product.hargamodal,0))
+    from pengeluaranproyek expense
+    left join produk expense_product on expense_product.id=expense.id_produk
+    where expense.id_proyek=p.id
+  ),0) as operasional_produksi_total
   ${id_produk ? ", count(cp.id_produk) nproduk" : ""}
   From ${table} p 
   left join statusproyek sp on p.id_statusproyek = sp.id 
@@ -117,14 +134,32 @@ const list = async ({
   } ${start ? `and ${dateColumn}>=?` : ""} ${end ? `and ${dateColumn}<=?` : ""} ${
     id_karyawan ? `and id_karyawan=?` : ""
   } ${id_jenisproyek ? "and id_jenisproyek=?" : ""}
-  ${countProgressNoOffer ? " and versi<=0 and pengeluaranproyek>0 " : ""}
+  ${
+    countProgressNoOffer
+      ? ` and versi<=0 and (
+          exists (select 1 from pengeluaranproyek operational_expense where operational_expense.id_proyek=p.id)
+          or exists (
+            select 1
+            from jurnal operational_journal
+            join jurnal_form operational_form on operational_form.id=operational_journal.id_jurnal_form
+            where operational_journal.id_proyek=p.id
+              and lower(trim(operational_form.nama))='hpp'
+              and not exists (
+                select 1
+                from produkkeluar stock_output
+                where stock_output.id_jurnal=operational_journal.id
+              )
+          )
+        ) `
+      : ""
+  }
   ${statusFilter ? ` ${statusFilter} ` : ""}
   ${id_produk ? "and cp.id_produk=?" : ""}
   ${nama ? "and p.nama like ?" : ""}
   ${klien ? "and p.klien like ?" : ""}
   ${searchTerms.length > 0 ? `and (${searchTerms.flatMap(() => SEARCHABLE_PROJECT_COLUMNS.map((column) => `LOWER(COALESCE(${column}, '')) LIKE ?`)).join(" OR ")})` : ""}
   ${hide != null ? "and p.hide=?" : ""}
-  ${id_perusahaan ? "and pr.id=?" : ""}
+  ${id_perusahaan ? "and (p.id_perusahaan=? or p.id_perusahaan is null)" : ""}
   group by p.id
   ${
     shouldExcludeSelesaiLunas

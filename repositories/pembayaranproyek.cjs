@@ -122,7 +122,7 @@ const list = async ({
     start ? `and pp.tanggal>=?` : ""
   } ${end ? `and pp.tanggal<=?` : ""} ${
     id_metodepembayaran ? "and id_metodepembayaran=?" : ""
-  } ${id_perusahaan ? "and p.id_perusahaan=?" : ""} order by pp.tanggal ${asc ? "asc" : "desc"}`;
+  } ${id_perusahaan ? "and (p.id_perusahaan=? or p.id_perusahaan is null)" : ""} order by pp.tanggal ${asc ? "asc" : "desc"}`;
   const values = [];
   if (id_proyek) values.push(id_proyek);
   if (monthyear) values.push(monthyear);
