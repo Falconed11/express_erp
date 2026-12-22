@@ -8,6 +8,8 @@ const SYSTEM_KEYS = {
   TRANSFER_SALDO: "TRANSFER_SALDO",
   PRODUK_HARGA_DEFAULT: "PRODUK_HARGA_DEFAULT",
   AKTIVITAS_SALES_TYPES: "AKTIVITAS_SALES_TYPES",
+  NERACA: "NERACA",
+  LAPORAN_PERUBAHAN_MODAL: "LAPORAN_PERUBAHAN_MODAL",
 };
 
 const seedDefinitions = [
@@ -18,6 +20,11 @@ const seedDefinitions = [
   { key: SYSTEM_KEYS.TRANSFER_SALDO, label: "Transfer Saldo" },
   { key: SYSTEM_KEYS.PRODUK_HARGA_DEFAULT, label: "Default Harga Produk" },
   { key: SYSTEM_KEYS.AKTIVITAS_SALES_TYPES, label: "Aktivitas Sales" },
+  { key: SYSTEM_KEYS.NERACA, label: "Neraca" },
+  {
+    key: SYSTEM_KEYS.LAPORAN_PERUBAHAN_MODAL,
+    label: "Perubahan Modal",
+  },
 ];
 
 const AKTIVITAS_SALES_TABLE = "jenis_aktivitas_sales";
@@ -314,9 +321,185 @@ const syncFormExpression = async (
   return trx("jurnal_form_expression").where({ id: insertedId }).first();
 };
 
+const syncReportNode = (trx, name, tipeLaporan) =>
+  syncByName(
+    trx,
+    "laporan",
+    name,
+    {
+      tipe_laporan: tipeLaporan,
+      aktif: true,
+      keterangan: "System default",
+    },
+  );
+
+const syncReportChildRelation = async (trx, parentId, childId) => {
+  let relation = await trx("laporan_relation")
+    .where({ id_parent: parentId, id_child: childId })
+    .first();
+
+  const payload = {
+    id_parent: parentId,
+    id_child: childId,
+    modifier: 1,
+    aktif: true,
+    keterangan: "System default",
+  };
+
+  if (!relation) {
+    const [insertedId] = await trx("laporan_relation").insert(payload);
+    relation = await trx("laporan_relation").where({ id: insertedId }).first();
+  } else {
+    const updates = {};
+    for (const [field, value] of Object.entries(payload)) {
+      if (relation[field] !== value) updates[field] = value;
+    }
+    if (Object.keys(updates).length > 0) {
+      await trx("laporan_relation").where({ id: relation.id }).update(updates);
+      relation = { ...relation, ...updates };
+    }
+  }
+
+  return relation;
+};
+
+const syncReportTypeRelation = async (trx, parentId, coaTypeId) => {
+  if (!coaTypeId) return null;
+
+  let relation = await trx("laporan_relation")
+    .where({
+      id_parent: parentId,
+      id_child: null,
+      id_coa_type: coaTypeId,
+    })
+    .first();
+
+  const payload = {
+    id_parent: parentId,
+    id_child: null,
+    id_coa_filter: null,
+    id_coa_type: coaTypeId,
+    id_coa_subtype: null,
+    id_coa: null,
+    modifier: 1,
+    aktif: true,
+    keterangan: "System default",
+  };
+
+  if (!relation) {
+    const [insertedId] = await trx("laporan_relation").insert(payload);
+    relation = await trx("laporan_relation").where({ id: insertedId }).first();
+  } else {
+    const updates = {};
+    for (const [field, value] of Object.entries(payload)) {
+      if (relation[field] !== value) updates[field] = value;
+    }
+    if (Object.keys(updates).length > 0) {
+      await trx("laporan_relation").where({ id: relation.id }).update(updates);
+      relation = { ...relation, ...updates };
+    }
+  }
+
+  return relation;
+};
+
+const syncReportCoaRelation = async (trx, parentId, coaId) => {
+  if (!coaId) return null;
+
+  let relation = await trx("laporan_relation")
+    .where({
+      id_parent: parentId,
+      id_child: null,
+      id_coa: coaId,
+    })
+    .first();
+
+  const payload = {
+    id_parent: parentId,
+    id_child: null,
+    id_coa_filter: null,
+    id_coa_type: null,
+    id_coa_subtype: null,
+    id_coa: coaId,
+    modifier: 1,
+    aktif: true,
+    keterangan: "System default",
+  };
+
+  if (!relation) {
+    const [insertedId] = await trx("laporan_relation").insert(payload);
+    relation = await trx("laporan_relation").where({ id: insertedId }).first();
+  } else {
+    const updates = {};
+    for (const [field, value] of Object.entries(payload)) {
+      if (relation[field] !== value) updates[field] = value;
+    }
+    if (Object.keys(updates).length > 0) {
+      await trx("laporan_relation").where({ id: relation.id }).update(updates);
+      relation = { ...relation, ...updates };
+    }
+  }
+
+  return relation;
+};
+
 /* ==========================================================================
    SEED GENERATORS (WITH AUTO-FIXING)
    ========================================================================== */
+
+const ensureReportTemplates = async (trx) => {
+  const neraca = await syncReportNode(trx, "Neraca", 1);
+  const aktiva = await syncReportNode(trx, "Aktiva", 0);
+  const pasiva = await syncReportNode(trx, "Pasiva", 0);
+
+  await syncReportChildRelation(trx, neraca.id, aktiva.id);
+  await syncReportChildRelation(trx, neraca.id, pasiva.id);
+
+  const coaTypes = await trx("coa_type")
+    .select("id", "nama")
+    .whereIn("nama", [
+      "Aktiva Lancar",
+      "Kewajiban Lancar",
+      "Ekuitas",
+    ])
+    .where({ aktif: true });
+  const typeByName = new Map(coaTypes.map((type) => [type.nama, type.id]));
+
+  await syncReportTypeRelation(trx, aktiva.id, typeByName.get("Aktiva Lancar"));
+  await syncReportTypeRelation(
+    trx,
+    pasiva.id,
+    typeByName.get("Kewajiban Lancar"),
+  );
+  await syncReportTypeRelation(trx, pasiva.id, typeByName.get("Ekuitas"));
+
+  const rugiLaba = await trx("laporan")
+    .where({ nama: "Rugi Laba", aktif: true })
+    .first();
+  if (rugiLaba) {
+    await syncReportChildRelation(trx, pasiva.id, rugiLaba.id);
+  }
+
+  const perubahanModal = await syncReportNode(trx, "Perubahan Modal", 1);
+  const penambahanModal = await syncReportNode(trx, "Penambahan Modal", 0);
+  const penguranganModal = await syncReportNode(trx, "Pengurangan Modal", 0);
+  const subTotalModal = await syncReportNode(trx, "Sub Total Modal", 2);
+
+  await syncReportChildRelation(trx, perubahanModal.id, penambahanModal.id);
+  await syncReportChildRelation(trx, perubahanModal.id, penguranganModal.id);
+  await syncReportChildRelation(trx, perubahanModal.id, subTotalModal.id);
+
+  if (rugiLaba) {
+    await syncReportChildRelation(trx, penambahanModal.id, rugiLaba.id);
+  }
+
+  const [modalCoa, priveCoa] = await Promise.all([
+    trx("coa").where({ nama: "Modal", aktif: true }).first(),
+    trx("coa").where({ nama: "Prive", aktif: true }).first(),
+  ]);
+  await syncReportCoaRelation(trx, penambahanModal.id, modalCoa?.id);
+  await syncReportCoaRelation(trx, penguranganModal.id, priveCoa?.id);
+};
 
 const ensureMetodeBayar = async (trx) => {
   const aktivaLancar = await syncByName(trx, "coa_type", "Aktiva Lancar", {
@@ -849,8 +1032,25 @@ const ensureTransferSaldo = async (trx) => {
     },
     { id_coa_type: ekuitas.id },
   );
+  const priveSubtype = await syncByName(
+    trx,
+    "coa_subtype",
+    "Prive",
+    {
+      id_coa_type: ekuitas.id,
+      aktif: true,
+      keterangan: "System default",
+    },
+    { id_coa_type: ekuitas.id },
+  );
   await syncByName(trx, "coa", "Modal", {
     id_coa_subtype: modalSubtype.id,
+    aktif: true,
+    keterangan: "System default",
+  });
+  await syncByName(trx, "coa", "Prive", {
+    id_coa_subtype: priveSubtype.id,
+    normal_balance: 1,
     aktif: true,
     keterangan: "System default",
   });
@@ -1118,7 +1318,196 @@ const ensureAktivitasSalesTypes = async (trx) => {
   }
 };
 
+const checkReportTemplate = async (trx, definition) => {
+  const details = [];
+  const verified = [];
+  const isNeraca = definition.key === SYSTEM_KEYS.NERACA;
+  const rootName = isNeraca ? "Neraca" : "Perubahan Modal";
+  const nodes = isNeraca
+    ? [
+        ["Aktiva", 0],
+        ["Pasiva", 0],
+      ]
+    : [
+        ["Penambahan Modal", 0],
+        ["Pengurangan Modal", 0],
+        ["Sub Total Modal", 2],
+      ];
+  const edges = isNeraca
+    ? [
+        ["Neraca", "Aktiva"],
+        ["Neraca", "Pasiva"],
+      ]
+    : [
+        ["Perubahan Modal", "Penambahan Modal"],
+        ["Perubahan Modal", "Pengurangan Modal"],
+        ["Perubahan Modal", "Sub Total Modal"],
+        ["Penambahan Modal", "Rugi Laba"],
+      ];
+
+  const root = await trx("laporan").where({ nama: rootName, aktif: true }).first();
+  if (!root) details.push(`${rootName} report root is missing or inactive.`);
+  else {
+    verified.push(`Report root: ${rootName}`);
+    if (Number(root.tipe_laporan) !== 1)
+      details.push(`${rootName} must use the Laporan report type.`);
+  }
+
+  for (const [name, tipeLaporan] of nodes) {
+    const node = await trx("laporan").where({ nama: name, aktif: true }).first();
+    if (!node) details.push(`${name} report node is missing or inactive.`);
+    else {
+      verified.push(`Report node: ${name}`);
+      if (Number(node.tipe_laporan) !== tipeLaporan)
+        details.push(`${name} has the wrong report type.`);
+    }
+  }
+
+  for (const [parentName, childName] of edges) {
+    const parent = await trx("laporan")
+      .where({ nama: parentName, aktif: true })
+      .first();
+    const child = await trx("laporan")
+      .where({ nama: childName, aktif: true })
+      .first();
+    if (!parent || !child) continue;
+    const relation = await trx("laporan_relation")
+      .where({ id_parent: parent.id, id_child: child.id, aktif: true })
+      .first();
+    if (!relation) details.push(`${parentName} -> ${childName} relation is missing.`);
+    else verified.push(`Relation: ${parentName} -> ${childName}`);
+  }
+
+  if (isNeraca) {
+    const aktiva = await trx("laporan")
+      .where({ nama: "Aktiva", aktif: true })
+      .first();
+    const pasiva = await trx("laporan")
+      .where({ nama: "Pasiva", aktif: true })
+      .first();
+    const aktivaLancar = await trx("coa_type")
+      .where({ nama: "Aktiva Lancar", aktif: true })
+      .first();
+    const kewajibanLancar = await trx("coa_type")
+      .where({ nama: "Kewajiban Lancar", aktif: true })
+      .first();
+    const ekuitas = await trx("coa_type")
+      .where({ nama: "Ekuitas", aktif: true })
+      .first();
+
+    for (const [node, type] of [
+      [aktiva, aktivaLancar],
+      [pasiva, kewajibanLancar],
+      [pasiva, ekuitas],
+    ]) {
+      if (!node || !type) continue;
+      const relation = await trx("laporan_relation")
+        .where({
+          id_parent: node.id,
+          id_child: null,
+          id_coa_type: type.id,
+          aktif: true,
+        })
+        .first();
+      if (!relation)
+        details.push(`${node.nama} -> ${type.nama} COA type relation is missing.`);
+      else verified.push(`COA type relation: ${node.nama} -> ${type.nama}`);
+    }
+
+    if (pasiva) {
+      const rugiLaba = await trx("laporan")
+        .where({ nama: "Rugi Laba", aktif: true })
+        .first();
+      if (rugiLaba) {
+        const relation = await trx("laporan_relation")
+          .where({
+            id_parent: pasiva.id,
+            id_child: rugiLaba.id,
+            aktif: true,
+          })
+          .first();
+        if (!relation)
+          details.push("Pasiva -> Rugi Laba relation is missing.");
+      }
+    }
+  } else {
+    const penambahan = await trx("laporan")
+      .where({ nama: "Penambahan Modal", aktif: true })
+      .first();
+    const pengurangan = await trx("laporan")
+      .where({ nama: "Pengurangan Modal", aktif: true })
+      .first();
+    const [modalCoa, ekuitasType, priveSubtype, priveCoa] = await Promise.all([
+      trx("coa").where({ nama: "Modal", aktif: true }).first(),
+      trx("coa_type").where({ nama: "Ekuitas", aktif: true }).first(),
+      trx("coa_subtype as cs")
+        .leftJoin("coa_type as ct", "ct.id", "cs.id_coa_type")
+        .select("cs.*")
+        .where("cs.nama", "Prive")
+        .where("cs.aktif", true)
+        .where("ct.nama", "Ekuitas")
+        .where("ct.aktif", true)
+        .first(),
+      trx("coa as c")
+        .leftJoin("coa_subtype as cs", "cs.id", "c.id_coa_subtype")
+        .leftJoin("coa_type as ct", "ct.id", "cs.id_coa_type")
+        .select("c.*")
+        .where("c.nama", "Prive")
+        .where("c.aktif", true)
+        .where("cs.nama", "Prive")
+        .where("cs.aktif", true)
+        .where("ct.nama", "Ekuitas")
+        .where("ct.aktif", true)
+        .first(),
+    ]);
+    if (!modalCoa) details.push("Modal COA is missing.");
+    if (!ekuitasType) details.push("Ekuitas COA type is missing or inactive.");
+    else if (Number(ekuitasType.normal_balance) !== 0)
+      details.push("Ekuitas COA type must use credit normal balance.");
+    else verified.push("COA type: Ekuitas (Credit)");
+    if (!priveSubtype) details.push("Prive COA subtype is missing or inactive.");
+    else verified.push("COA subtype: Prive under Ekuitas");
+    if (!priveCoa) details.push("Prive COA is missing or inactive.");
+    else if (Number(priveCoa.normal_balance) !== 1)
+      details.push("Prive COA must use debit normal balance override.");
+    else verified.push("COA: Prive (Debit override)");
+
+    for (const [node, coa] of [
+      [penambahan, modalCoa],
+      [pengurangan, priveCoa],
+    ]) {
+      if (!node || !coa) continue;
+      const relation = await trx("laporan_relation")
+        .where({
+          id_parent: node.id,
+          id_child: null,
+          id_coa: coa.id,
+          aktif: true,
+        })
+        .first();
+      if (!relation)
+        details.push(`${node.nama} -> ${coa.nama} COA relation is missing.`);
+      else verified.push(`COA relation: ${node.nama} -> ${coa.nama}`);
+    }
+  }
+
+  return {
+    key: definition.key,
+    label: definition.label,
+    status: details.length === 0 ? "correct" : "wrong",
+    details,
+    verified,
+  };
+};
+
 const checkSeed = async (trx, definition) => {
+  if (
+    definition.key === SYSTEM_KEYS.NERACA ||
+    definition.key === SYSTEM_KEYS.LAPORAN_PERUBAHAN_MODAL
+  ) {
+    return checkReportTemplate(trx, definition);
+  }
+
   if (definition.key === SYSTEM_KEYS.AKTIVITAS_SALES_TYPES) {
     return checkAktivitasSalesTypes(trx, definition);
   }
@@ -1556,6 +1945,7 @@ const Service = {
       await ensurePendapatan(trx);
       await ensurePembelian(trx);
       await ensureTransferSaldo(trx);
+      await ensureReportTemplates(trx);
       await ensureProdukHargaDefault(trx);
       await ensureAktivitasSalesTypes(trx);
       return {

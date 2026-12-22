@@ -45,7 +45,7 @@ const listSumberDanaConfig = ({
       c.id_perusahaan,
       c.id_coa_subtype,
       ct.id id_coa_type,
-      ct.normal_balance,
+      COALESCE(c.normal_balance, ct.normal_balance) normal_balance,
       ct.nama coa_type,
       cs.nama coa_subtype,
       mp.nama sumber_dana,

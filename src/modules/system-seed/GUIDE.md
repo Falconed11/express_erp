@@ -1000,6 +1000,7 @@ Current protected records are:
 | COA subtype | Pendapatan Lain-lain    | Pendapatan Biaya Lain-lain      |
 | COA subtype | Biaya Lain-lain         | Pendapatan Biaya Lain-lain      |
 | COA subtype | Modal                   | Ekuitas                         |
+| COA subtype | Prive                   | Ekuitas                         |
 | COA         | HPP                     | HPP subtype                     |
 | COA         | Pendapatan              | Pendapatan subtype              |
 | COA         | Persediaan              | Persediaan subtype              |
@@ -1009,6 +1010,7 @@ Current protected records are:
 | COA         | Keuntungan Selisih Pengembalian Pinjaman | Pendapatan Lain-lain subtype |
 | COA         | Kerugian Selisih Pengembalian Pinjaman   | Biaya Lain-lain subtype      |
 | COA         | Modal                   | Modal subtype                   |
+| COA         | Prive                   | Prive subtype; debit override   |
 
 The two Selisih Pengembalian Pinjaman COAs share the
 `Pendapatan Biaya Lain-lain` type and use separate `Pendapatan Lain-lain` and

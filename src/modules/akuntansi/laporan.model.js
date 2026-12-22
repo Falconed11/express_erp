@@ -645,7 +645,7 @@ const fetchTreeRows = async (
           COALESCE(
             SUM(
               CASE
-                WHEN ct.normal_balance = 0
+                WHEN COALESCE(c.normal_balance, ct.normal_balance) = 0
                   THEN -1
                 ELSE 1
               END
@@ -653,7 +653,7 @@ const fetchTreeRows = async (
               *
 
               CASE
-                WHEN t.tipe = ct.normal_balance
+                WHEN t.tipe = COALESCE(c.normal_balance, ct.normal_balance)
                   THEN 1
                 ELSE -1
               END

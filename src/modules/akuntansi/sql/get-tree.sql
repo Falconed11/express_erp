@@ -205,7 +205,7 @@ SELECT e.node_key,
     e.has_cycle,
     SUM(
         CASE
-            WHEN ct.normal_balance = 1 THEN 1
+            WHEN COALESCE(c.normal_balance, ct.normal_balance) = 1 THEN 1
             ELSE -1
         END * CASE
             WHEN t.tipe = 1 THEN 1

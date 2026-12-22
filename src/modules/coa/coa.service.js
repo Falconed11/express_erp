@@ -1,10 +1,23 @@
-import { generateDefaultCRUDService } from "../default/default.service.js";
+﻿import { generateDefaultCRUDService } from "../default/default.service.js";
 import Model from "./coa.model.js";
 import LaporanModel from "../akuntansi/laporan.model.js";
 import db from "../../config/db.js";
 import { withTransaction } from "../../helpers/transaction.js";
 import { resolveCoaSubtype, resolveCoaType } from "./coa-resolver.js";
 import { assertNotSystemSeededCoa } from "./system-seed-guard.js";
+
+const prepareNormalBalanceOverride = (data) => {
+  if (!Object.prototype.hasOwnProperty.call(data, "normal_balance")) {
+    return data;
+  }
+  if (data.normal_balance === "" || data.normal_balance == null) {
+    return { ...data, normal_balance: null };
+  }
+  if (![0, 1, "0", "1"].includes(data.normal_balance)) {
+    throw new Error("Saldo normal COA harus bernilai 0 atau 1.");
+  }
+  return { ...data, normal_balance: Number(data.normal_balance) };
+};
 
 const Service = generateDefaultCRUDService({
   ...Model,
@@ -98,12 +111,12 @@ const Service = generateDefaultCRUDService({
         `SELECT
            c.id,
            c.nama,
-           ct.normal_balance,
+           COALESCE(c.normal_balance, ct.normal_balance),
            COALESCE(
              (
                SELECT SUM(
                  CASE
-                   WHEN t.tipe = ct.normal_balance THEN t.amount
+                   WHEN t.tipe = COALESCE(c.normal_balance, ct.normal_balance) THEN t.amount
                    ELSE -t.amount
                  END
                )
@@ -165,7 +178,7 @@ const Service = generateDefaultCRUDService({
              t.tipe,
              t.amount,
              CASE
-               WHEN t.tipe = ct.normal_balance THEN t.amount
+               WHEN t.tipe = COALESCE(c.normal_balance, ct.normal_balance) THEN t.amount
                ELSE -t.amount
              END AS saldo_change
            FROM transaksi t
@@ -208,7 +221,7 @@ const Service = generateDefaultCRUDService({
            COALESCE(
              SUM(
                CASE
-                 WHEN t.tipe = ct.normal_balance THEN t.amount
+                 WHEN t.tipe = COALESCE(c.normal_balance, ct.normal_balance) THEN t.amount
                  ELSE -t.amount
                END
              ),
@@ -226,7 +239,7 @@ const Service = generateDefaultCRUDService({
          WHERE c.aktif = 1
            AND cs.nama IN ('Kas', 'Bank')
            AND (c.id_perusahaan IS NULL OR c.id_perusahaan = ?)
-         GROUP BY c.id, c.nama, cs.nama, ct.normal_balance
+         GROUP BY c.id, c.nama, cs.nama, COALESCE(c.normal_balance, ct.normal_balance)
          ORDER BY CASE cs.nama WHEN 'Kas' THEN 0 ELSE 1 END, c.nama`,
         [companyId, companyId],
       );
@@ -234,6 +247,7 @@ const Service = generateDefaultCRUDService({
       return rows;
     },
     async create(data) {
+      data = prepareNormalBalanceOverride(data);
       return withTransaction(async (conn) => {
         const id_coa_type = await resolveCoaType(data, conn);
         const id_coa_subtype = await resolveCoaSubtype(data, id_coa_type, conn);
@@ -248,6 +262,7 @@ const Service = generateDefaultCRUDService({
       });
     },
     async patch(id, data) {
+      data = prepareNormalBalanceOverride(data);
       return withTransaction(async (conn) => {
         const [currentRows] = await conn.execute(
           `SELECT c.nama, c.id_coa_subtype, cs.id_coa_type,

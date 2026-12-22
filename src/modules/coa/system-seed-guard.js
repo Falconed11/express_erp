@@ -27,6 +27,7 @@ const SYSTEM_COA_SUBTYPES = new Set([
   "Pendapatan Lain-lain|Pendapatan Biaya Lain-lain",
   "Biaya Lain-lain|Pendapatan Biaya Lain-lain",
   "Modal|Ekuitas",
+  "Prive|Ekuitas",
 ]);
 
 const SYSTEM_COAS = new Set([
@@ -45,6 +46,7 @@ const SYSTEM_COAS = new Set([
   "Keuntungan Selisih Pengembalian Pinjaman|Pendapatan Lain-lain|Pendapatan Biaya Lain-lain",
   "Kerugian Selisih Pengembalian Pinjaman|Biaya Lain-lain|Pendapatan Biaya Lain-lain",
   "Modal|Modal|Ekuitas",
+  "Prive|Prive|Ekuitas",
 ]);
 
 export const isSystemSeededCoa = (entity, row) => {

@@ -61,3 +61,32 @@ test("product-loan seed uses complete COA names and upgrades legacy aliases", ()
   assert.match(source, /"coa_type",\s*"Pendapatan Biaya Lain-lain"/);
   assert.match(source, /"Pendapatan Biaya Lain-la"/);
 });
+
+test("system seed follows the current Neraca and Perubahan Modal report templates", () => {
+  const source = readSeedService();
+
+  assert.match(source, /NERACA: "NERACA"/);
+  assert.match(source, /LAPORAN_PERUBAHAN_MODAL: "LAPORAN_PERUBAHAN_MODAL"/);
+  assert.match(source, /syncReportNode\(trx, "Neraca", 1\)/);
+  assert.match(source, /syncReportNode\(trx, "Perubahan Modal", 1\)/);
+  assert.match(source, /syncReportNode\(trx, "Aktiva", 0\)/);
+  assert.match(source, /syncReportNode\(trx, "Pasiva", 0\)/);
+  assert.match(source, /syncReportNode\(trx, "Penambahan Modal", 0\)/);
+  assert.match(source, /syncReportNode\(trx, "Pengurangan Modal", 0\)/);
+  assert.match(source, /syncReportNode\(trx, "Sub Total Modal", 2\)/);
+  assert.match(source, /"Aktiva Lancar"/);
+  assert.match(source, /"Kewajiban Lancar"/);
+  assert.match(source, /"Prive"/);
+  assert.match(
+    source,
+    /syncByName\(trx, "coa", "Prive", \{\s*id_coa_subtype: priveSubtype\.id,\s*normal_balance: 1,/s,
+  );
+  assert.match(
+    source,
+    /Ekuitas COA type must use credit normal balance\./,
+  );
+  assert.match(
+    source,
+    /Prive COA subtype is missing or inactive\./,
+  );
+});

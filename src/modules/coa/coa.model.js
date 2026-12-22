@@ -1,14 +1,19 @@
 import { generateStandardCRUDModel } from "../default/default.model.js";
 
 const TABLE_NAME = "coa";
-const extraAllowedFields = ["id_coa_subtype", "id_logical", "id_perusahaan"];
+const extraAllowedFields = [
+  "id_coa_subtype",
+  "id_logical",
+  "id_perusahaan",
+  "normal_balance",
+];
 const Model = generateStandardCRUDModel({
   tableName: TABLE_NAME,
   extraAllowedFieldsForCreate: extraAllowedFields,
   extraAllowedFieldsForUpdate: extraAllowedFields,
   filterAliases: { id_coa_type: "ct.id", coa_subtype: "cs.nama" },
   customSelect:
-    "ct.id id_coa_type, ct.normal_balance, ct.nama coa_type, cs.nama coa_subtype, p.nama perusahaan",
+    "ct.id id_coa_type, COALESCE(main.normal_balance, ct.normal_balance) normal_balance, ct.nama coa_type, cs.nama coa_subtype, p.nama perusahaan",
   generateCustomFilter: (filters) => {
     if (!filters.unconnected) return null;
     const companyId = Array.isArray(filters.id_perusahaan)
