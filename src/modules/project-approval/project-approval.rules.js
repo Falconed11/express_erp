@@ -162,7 +162,7 @@ export const isAllowedApprovalLevelSelection = (
   selectedLevel === requiredLevel ||
   (requiredLevel === "head-sales" &&
     selectedLevel === "owner" &&
-    role === "owner");
+    ["owner", "super"].includes(role));
 
 export const canCancelApproval = (approval, user) => {
   if (approval?.approvedLevel === "owner") {

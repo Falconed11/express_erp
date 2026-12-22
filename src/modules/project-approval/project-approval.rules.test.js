@@ -176,14 +176,14 @@ test("owner and super satisfy either threshold while head-sales only satisfies i
   assert.equal(canApprove("owner", "super"), true);
 });
 
-test("only owner can select owner approval when head-sales is the required level", () => {
+test("owner and super can select owner approval when head-sales is the required level", () => {
   assert.equal(
     isAllowedApprovalLevelSelection("head-sales", "owner", "owner"),
     true,
   );
   assert.equal(
     isAllowedApprovalLevelSelection("head-sales", "owner", "super"),
-    false,
+    true,
   );
   assert.equal(
     isAllowedApprovalLevelSelection("head-sales", "head-sales", "head-sales"),
