@@ -105,9 +105,16 @@ const resolveProductPrices = (product, defaults, existing = null) => {
   };
 };
 
+const forceDefaultProductPrices = (product) => ({
+  ...product,
+  hargajual_custom: 0,
+  hargabatas_custom: 0,
+});
+
 module.exports = {
   DEFAULT_SCOPES,
   calculatePrice,
   findProductDefault,
   resolveProductPrices,
+  forceDefaultProductPrices,
 };

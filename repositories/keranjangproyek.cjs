@@ -15,6 +15,9 @@ const {
   copyForVersion: copyCompositeForVersion,
 } = require("./keranjangproyek-composite.cjs");
 const { recalculateRecapTax } = require("./rekapitulasiproyek-pajak.cjs");
+const {
+  forceDefaultProductPrices,
+} = require("./produk-price-default.util.cjs");
 const table = "keranjangproyek";
 
 const list = async ({ id_proyek, instalasi, versi, id_perusahaan }) => {
@@ -79,14 +82,16 @@ const insertKeranjangProyek = async ({
   if (!jumlah) throw new Error(`Jumlah Belum Diisi`);
   if (!id_produk && produk)
     id_produk = (
-      await insertProduk({
-        ...rest,
-        nama: produk,
-        hargamodal,
-        hargajual: harga,
-        // tanggal: tanggal || new Date(),
-        conn,
-      })
+      await insertProduk(
+        forceDefaultProductPrices({
+          ...rest,
+          nama: produk,
+          hargamodal,
+          hargajual: harga,
+          // tanggal: tanggal || new Date(),
+          conn,
+        }),
+      )
     )?.produkInsertId;
   if (["sales", "head-sales"].includes(userRole) && id_produk) {
     const [productRows] = await conn.execute(

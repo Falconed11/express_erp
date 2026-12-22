@@ -4,6 +4,7 @@ const {
   calculatePrice,
   findProductDefault,
   resolveProductPrices,
+  forceDefaultProductPrices,
 } = require("./produk-price-default.util.cjs");
 
 const defaults = [
@@ -118,4 +119,30 @@ test("clears one custom override and recalculates it", () => {
   assert.equal(prices.hargajual, 150);
   assert.equal(prices.hargajual_custom, 0);
   assert.equal(prices.hargabatas, 125);
+});
+
+test("forces both master selling and limit prices to default mode", () => {
+  const masterProduct = forceDefaultProductPrices({
+    hargajual: 180,
+    hargajual_custom: 1,
+    hargabatas: 125,
+    hargabatas_custom: 1,
+  });
+
+  assert.equal(masterProduct.hargajual_custom, 0);
+  assert.equal(masterProduct.hargabatas_custom, 0);
+
+  const prices = resolveProductPrices(
+    {
+      hargamodal: 100,
+      main_vendor: 4,
+      id_kategori: 2,
+      ...masterProduct,
+    },
+    defaults,
+  );
+  assert.equal(prices.hargajual, 150);
+  assert.equal(prices.hargabatas, 125);
+  assert.equal(prices.hargajual_custom, 0);
+  assert.equal(prices.hargabatas_custom, 0);
 });
