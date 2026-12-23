@@ -4,7 +4,7 @@ const table = "statuskaryawan";
 
 const list = async ({ id = "" }) => {
   const sql = `select * from ${table} where 1=1${id ? " and id=?" : ""}`;
-  const values = [id ?? null];
+  const values = id ? [id] : [];
   const [rows] = await pool.execute(sql, values);
   return rows;
 };
