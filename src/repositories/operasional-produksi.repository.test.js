@@ -24,6 +24,7 @@ test("builds database-side filters, count, stable order, and pagination", () => 
     dataQuery.sql,
     /COALESCE\(institution\.nama, project\.instansi_kustom\) as instansi/i,
   );
+  assert.match(dataQuery.sql, /`project`.`hide` = \?/i);
   assert.match(
     dataQuery.sql,
     /order by `records`.`tanggal` desc, `records`.`record_sort_id` desc/i,

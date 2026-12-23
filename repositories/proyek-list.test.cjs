@@ -3,20 +3,25 @@ const test = require("node:test");
 const { pool } = require("./db.2.0.0.cjs");
 const projects = require("./proyek.cjs");
 
-const captureProjectListQuery = async (parameters) => {
+const captureProjectListCall = async (parameters) => {
   const originalExecute = pool.execute;
   let capturedQuery = "";
-  pool.execute = async (query) => {
+  let capturedValues = [];
+  pool.execute = async (query, values) => {
     capturedQuery = query.replace(/\s+/g, " ").trim();
+    capturedValues = values;
     return [[]];
   };
   try {
     await projects.list(parameters);
-    return capturedQuery;
+    return { query: capturedQuery, values: capturedValues };
   } finally {
     pool.execute = originalExecute;
   }
 };
+
+const captureProjectListQuery = async (parameters) =>
+  (await captureProjectListCall(parameters)).query;
 
 test("hides only completed and fully paid projects when the filter is off", async () => {
   const query = await captureProjectListQuery({ show_selesai_lunas: "false" });
@@ -60,4 +65,11 @@ test("omitted company filter does not add company scope", async () => {
 
   assert.doesNotMatch(query, /p\.id_perusahaan=\?/i);
   assert.doesNotMatch(query, /p\.id_perusahaan is null/i);
+});
+
+test("project search matches project IDs", async () => {
+  const { query, values } = await captureProjectListCall({ search: "1842" });
+
+  assert.match(query, /LOWER\(COALESCE\(CAST\(p\.id AS CHAR\), ''\)\) LIKE \?/i);
+  assert.equal(values.filter((value) => value === "%1842%").length, 5);
 });

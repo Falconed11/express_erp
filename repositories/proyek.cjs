@@ -20,7 +20,13 @@ const {
   deleteClosedLoansForProject,
 } = require("../src/modules/produk-stock/produk-stock.repository.cjs");
 const table = "proyek";
-const SEARCHABLE_PROJECT_COLUMNS = ["p.nama", "p.klien", "i.nama", "pr.nama"];
+const SEARCHABLE_PROJECT_COLUMNS = [
+  "p.nama",
+  "p.klien",
+  "i.nama",
+  "pr.nama",
+  "CAST(p.id AS CHAR)",
+];
 const sqlIdPenawaran = `(select CASE WHEN EXISTS (SELECT 1 FROM ${table} where DATE_FORMAT(tanggal_penawaran, '%m %Y')=DATE_FORMAT(?, '%m %Y')) THEN (select id_penawaran + 1 from ${table} where DATE_FORMAT(tanggal_penawaran, '%m %Y')=DATE_FORMAT(?, '%m %Y') order by id_penawaran desc limit 1) ELSE 1 END AS result)`;
 
 const normalizeCustomInstitutionName = (value) => {
@@ -116,7 +122,22 @@ const list = async ({
     from pengeluaranproyek expense
     left join produk expense_product on expense_product.id=expense.id_produk
     where expense.id_proyek=p.id
-  ),0) as operasional_produksi_total
+  ),0) as operasional_produksi_total,
+  coalesce((
+    select count(*)
+    from jurnal hpp_jurnal
+    join jurnal_form hpp_form on hpp_form.id=hpp_jurnal.id_jurnal_form
+    where hpp_jurnal.id_proyek=p.id
+      and hpp_form.nama='HPP'
+      and not exists (
+        select 1 from produkkeluar stock_output
+        where stock_output.id_jurnal=hpp_jurnal.id
+      )
+  ),0) + coalesce((
+    select count(*)
+    from pengeluaranproyek expense
+    where expense.id_proyek=p.id
+  ),0) as operasional_produksi_count
   ${id_produk ? ", count(cp.id_produk) nproduk" : ""}
   From ${table} p 
   left join statusproyek sp on p.id_statusproyek = sp.id 

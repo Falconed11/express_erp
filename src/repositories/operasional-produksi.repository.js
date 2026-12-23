@@ -3,13 +3,14 @@ import db from "../config/knex.js";
 const HPP_FORM_NAME = "HPP";
 
 const applyProjectScope = (query, { idProyek, idPerusahaan }) =>
-  idProyek != null
+  (idProyek != null
     ? query.where("project.id", idProyek)
     : query.where((scopeQuery) => {
         scopeQuery
           .where("project.id_perusahaan", idPerusahaan)
           .orWhereNull("project.id_perusahaan");
-      });
+      })
+  ).where("project.hide", 0);
 
 const listHppJournals = (scope) => {
   const query = db("jurnal as j")
