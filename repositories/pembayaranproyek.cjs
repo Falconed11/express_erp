@@ -1,6 +1,9 @@
 const { withTransaction } = require("../helpers/transaction.cjs");
 const { pool } = require("./db.2.0.0.cjs");
 const table = "pembayaranproyek";
+const PAYMENT_STATUSES = ["paid", "waiting", "not-billed"];
+const isValidPaymentStatus = (status) =>
+  !status || PAYMENT_STATUSES.includes(status);
 
 const deleteRevenueJournal = async (conn, idJurnal) => {
   if (!idJurnal) return;
@@ -99,37 +102,63 @@ const createRevenueJournal = async (
   return idJurnal;
 };
 
-const list = async ({
+const buildListQuery = ({
   id_proyek,
   id_perusahaan,
+  hide,
   id_metodepembayaran,
   monthyear,
   start,
   end,
+  billingStart,
+  billingEnd,
+  status,
   asc,
 }) => {
+  const filters = [];
+  const values = [];
+  const addFilter = (condition, value) => {
+    if (!value) return;
+    filters.push(condition);
+    values.push(value);
+  };
+  addFilter("pp.id_proyek=?", id_proyek);
+  addFilter("DATE_FORMAT(pp.tanggal, '%m-%Y')=?", monthyear);
+  addFilter("pp.tanggal>=?", start);
+  addFilter("pp.tanggal<=?", end);
+  addFilter("pp.tanggal_penagihan>=?", billingStart);
+  addFilter("pp.tanggal_penagihan<=?", billingEnd);
+  addFilter("pp.id_metodepembayaran=?", id_metodepembayaran);
+  addFilter("(p.id_perusahaan=? or p.id_perusahaan is null)", id_perusahaan);
+  if (hide != null) {
+    filters.push("COALESCE(p.hide, 0)=?");
+    values.push(hide);
+  }
+  if (status) {
+    if (!isValidPaymentStatus(status)) {
+      throw new Error("Status pembayaran tidak valid.");
+    }
+    filters.push(
+      "COALESCE(pp.status_penagihan, CASE WHEN pp.status = 1 THEN 'paid' WHEN pp.tanggal_penagihan IS NOT NULL THEN 'waiting' ELSE 'not-billed' END)=?",
+    );
+    values.push(status);
+  }
   const sql = `Select ki.nama picInvoice, kk.nama picKwitansi, p.id id_proyek, p.nama, i.nama instansi, COALESCE(mp.nama, pc.nama) metodepembayaran, cs.nama coa_subtype, mp.norekening, mp.atasnama, b.nama nama_bank, pp.* from ${table} pp
-  left join proyek p on pp.id_proyek=p.id 
+  left join proyek p on pp.id_proyek=p.id
   left join karyawan ki on pp.id_karyawaninvoice = ki.id
   left join karyawan kk on pp.id_karyawankwitansi = kk.id
   left join metodepembayaran mp on pp.id_metodepembayaran=mp.id
   left join coa pc on pc.id=pp.id_coa
   left join coa_subtype cs on cs.id=pc.id_coa_subtype
-  left join bank b on mp.id_bank = b.id 
-  left join instansi i on p.id_instansi=i.id where 1=1 ${
-    id_proyek ? `and id_proyek=?` : ""
-  } ${monthyear ? `and DATE_FORMAT(tanggal, '%m-%Y')=?` : ""} ${
-    start ? `and pp.tanggal>=?` : ""
-  } ${end ? `and pp.tanggal<=?` : ""} ${
-    id_metodepembayaran ? "and id_metodepembayaran=?" : ""
-  } ${id_perusahaan ? "and (p.id_perusahaan=? or p.id_perusahaan is null)" : ""} order by pp.tanggal ${asc ? "asc" : "desc"}`;
-  const values = [];
-  if (id_proyek) values.push(id_proyek);
-  if (monthyear) values.push(monthyear);
-  if (start) values.push(start);
-  if (end) values.push(end);
-  if (id_metodepembayaran) values.push(id_metodepembayaran);
-  if (id_perusahaan) values.push(id_perusahaan);
+  left join bank b on mp.id_bank = b.id
+  left join instansi i on p.id_instansi=i.id
+  where 1=1 ${filters.map((filter) => `and ${filter}`).join(" ")}
+  order by pp.tanggal ${asc ? "asc" : "desc"}`;
+  return { sql, values };
+};
+
+const list = async (filters) => {
+  const { sql, values } = buildListQuery(filters);
   const [results] = await pool.execute(sql, values);
   return results;
 };
@@ -379,4 +408,12 @@ const destroy = async ({ id }) => {
   });
 };
 
-module.exports = { list, create, update, destroy, total };
+module.exports = {
+  list,
+  create,
+  update,
+  destroy,
+  total,
+  buildListQuery,
+  isValidPaymentStatus,
+};

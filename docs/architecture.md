@@ -109,6 +109,22 @@ The legacy API covers many ERP domains, including:
 - inventory flows such as produk, stok, produkmasuk, produkkeluar
 - reporting and summary endpoints such as omset and total calculations
 
+The legacy `GET /api/pembayaranproyek` endpoint accepts `id_proyek`,
+`id_perusahaan`, `hide`, `id_metodepembayaran`, `monthyear`, `start`, `end`,
+`billingStart`, `billingEnd`, `status`, and `asc` filters. `start` and `end`
+filter settlement dates (`tanggal`); `billingStart` and `billingEnd` filter
+invoice dates (`tanggal_penagihan`). `status` accepts `paid`, `waiting`, or
+`not-billed`; any other value returns `400`. For older records without
+`status_penagihan`, the status filter derives the state from `status` and
+`tanggal_penagihan`. Authenticated requests are scoped to the user's company,
+and `hide` filters project visibility.
+
+The response includes each payment's `id_jurnal` field. A paid project
+payment creates a Pendapatan journal and stores its ID on the payment;
+changing it to unpaid clears the reference, and deleting the payment removes
+the linked journal. Keep `id_jurnal` in list responses so the frontend can
+link each payment to `/transaksi?id_jurnal=<id>`.
+
 ### New `/api/v2/*`
 
 The v2 API currently covers:

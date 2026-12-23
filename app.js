@@ -1111,6 +1111,9 @@ app.delete("/api/perusahaan", async (req, res) => {
 
 // pembayaranproyek
 app.get("/api/pembayaranproyek", async (req, res) => {
+  if (!pembayaranproyek.isValidPaymentStatus(req.query.status)) {
+    return res.status(400).json({ message: "Status pembayaran tidak valid." });
+  }
   const list = pembayaranproyek.list({
     ...req.query,
     id_perusahaan: req.user
