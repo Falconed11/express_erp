@@ -51,6 +51,45 @@ Responsibilities include:
 
 The ESM pool in [src/config/db.js](/d:/project/express_erp/src/config/db.js), legacy callback and promise pool adapters, and Knex configuration all derive their settings from this module. The adapters keep their existing APIs. MySQL2 and Knex still maintain separate pool instances, so their connection limits apply per pool rather than as one process-wide limit.
 
+## Global Audit Log
+
+Cross-resource audit entries are stored in `audit_log`. The table uses:
+
+- `operation_name` for a stable application-defined operation code in uppercase `ABC_DEF` format, such as `UPDATE_PRODUK` or `CORRECT_ATTENDANCE`
+- `entity_id` for the primary entity ID associated with the operation
+- `changes` for an `affected` array that records each changed entity and record
+- `changed_by` and `changed_at` for the actor and timestamp
+
+Each `affected` item uses the entity/table name, its record ID, and a direct map of field-level before/after values:
+
+```json
+{
+  "affected": [
+    {
+      "entity": "produk",
+      "record_id": 42,
+      "changes": {
+        "aktif": { "before": 0, "after": 1 }
+      }
+    }
+  ]
+}
+```
+
+An operation affecting multiple records or tables adds items to the same array. Keep operation names stable in application code; do not use table names or CRUD actions as separate `audit_log` columns. For contextual metadata such as an attendance correction reason, add the metadata to the corresponding affected item while keeping `changes` reserved for field diffs.
+
+Use the shared helpers in [src/utils/audit.util.js](/d:/project/express_erp/src/utils/audit.util.js) where appropriate, and write audit rows in the same transaction as the business mutation. Serialize `changes` to JSON when inserting/updating through Knex or MySQL2. Migration `20261228153000_redesign_audit_log.js` converts existing audit rows, moves attendance correction history into the global log, and removes the dedicated attendance audit table.
+
+The protected `GET /api/v2/audit-log` endpoint provides server-side filtering by operation, affected entity type, actor, and date or time range, with bounded pagination. It accepts date-only boundaries or UTC timestamps in `YYYY-MM-DD HH:mm:ss` format. The endpoint is restricted to owner and super roles. The `/log` page is available from the Main navigation to those same roles and expands each operation to show affected records, field-level before/after values, and correction notes.
+
+#### Main table tools
+
+- The table toolbar's shared **Filter** tool (`MyFilter`) contains operation, entity type, actor, and period controls. Filtering and pagination are performed by the API.
+- Operations are multi-select checkboxes inside collapsible sections grouped by entity. Group membership is defined in the application, not inferred from audit rows; for example, `UPDATE_PRODUK` and `DELETE_PRODUK` are both in the `produk` group. Each entity section has a three-state checkbox in its title row to select or clear all its operations; individual operations can also be toggled. Selecting multiple operations matches any selected operation. An operation affecting multiple entities can appear in each applicable section.
+- The period tool offers **Hari Ini**, **Minggu Ini**, and **Bulan Ini** presets, plus previous/next period navigation. Current periods run from their local start through now; navigating to a past period selects its full calendar range. Custom start/end date-time selectors are also available, with a clear-period control; values are sent to the API as UTC timestamps.
+- Filter-control edits are drafts and do not affect the table until **Terapkan** is pressed. **Reset perubahan** restores the last applied values, and closing the filter popover discards unapplied edits. The filter count and dismissible chips represent only applied filters; closing a chip removes only that applied filter. The period chip clears both time boundaries.
+- The clear badge removes every applied filter and returns pagination to the first page. Applying filters or removing an active chip also returns pagination to the first page.
+
 ### 3. Legacy Repository Layer
 
 The [repositories](/d:/project/express_erp/repositories) directory contains many `.cjs` modules used directly by `app.js`.
@@ -169,7 +208,9 @@ The authenticated `POST /api/auth/role-switch` endpoint accepts a JSON body such
 
 Before issuing a replacement token, the backend checks the signed switch capability, confirms the user's saved account role is still `super`, and resolves the requested role from the `peran` table. Any configured role can be selected, including `super`. The new token changes the active role claims while preserving user and company identity, the original token expiration, and the switch capability. This is a session-only change; it does not update the user's saved role. Invalid requests return `400`, unauthorized requests `403`, and unknown roles `404`.
 
-The same authenticated router provides `GET /api/auth/role-switch/companies` and `POST /api/auth/role-switch/company`. Both require the signed `can_switch_role` capability and recheck that the account's saved role is still `super`. The GET endpoint returns company IDs and names for the selector. The POST body is `{ "id_perusahaan": 3 }`; the backend validates that the company exists and issues a replacement token with only the active company context changed. It preserves the active role, user identity, switch capability, and original token expiration. This is session-only and does not update the user's saved company assignment. Invalid company IDs return `400`, unknown companies `404`, and unauthorized requests `403`.
+The same authenticated router provides `GET /api/auth/role-switch/companies` and `POST /api/auth/role-switch/company`. The GET endpoint returns main company IDs and names; multiple companies may be marked main. If none are marked, it returns all companies. The POST body is `{ "id_perusahaan": 3 }`; the backend validates that the company exists and is selectable under that rule before issuing a replacement token with only the active company context changed. It preserves the active role, user identity, switch capability, and original token expiration. This is session-only and does not update the user's saved company assignment. Invalid company IDs return `400`, unknown companies `404`, and non-main companies return `403` whenever a main company is configured.
+
+Login applies the same global main-company eligibility rule to the selected `id_perusahaan`. Public `GET /api/v2/perusahaan/login-options` returns only `id` and `nama`; the full `GET /api/v2/perusahaan` route is registered after JWT verification. The table checkbox on `/perusahaan` controls `perusahaan.is_main`; only authenticated users with rank `<= 20` may change it. The PATCH endpoint checks rank in the backend service as well as requiring a valid JWT. Migration `20261228140000_add_is_main_to_perusahaan.js` adds the flag with a default of false.
 
 The authenticated `PUT /api/user/username` endpoint updates only the current
 account after verifying its current password. Usernames are globally unique

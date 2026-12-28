@@ -2,6 +2,14 @@ This is the Express ERP backend.
 
 Follow existing patterns and keep changes minimal.
 
+## Git Workflow
+
+- Inspect each repository's status and diff before staging; preserve unrelated work.
+- Split independent features into focused Conventional Commits, grouping each feature's frontend and backend changes separately within their respective repositories.
+- When asked to commit all, include all intended task changes across the paired repositories.
+- After the requested checks, push commits to the current branch's configured upstream. Never force-push unless explicitly requested.
+- Include `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` in each commit.
+
 ## Workspace Stack
 
 This workspace contains a paired ERP system:
