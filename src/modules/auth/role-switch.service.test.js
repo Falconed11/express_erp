@@ -117,10 +117,11 @@ test("rejects sessions without the signed super-switch capability", async () => 
 
 const createCompanyService = ({
   companies = [{ id: 3, nama: "Company Three" }],
+  selectableCompanies = companies,
 } = {}) =>
   createCompanySwitchService({
     secret,
-    getCompanyOptions: async () => companies,
+    getCompanyOptions: async () => selectableCompanies,
     getCompanyById: async (id) =>
       companies.find((company) => company.id === id),
   });
@@ -158,6 +159,21 @@ test("rejects nonexistent companies and invalid company identifiers", async () =
   await assert.rejects(
     service.switchCompany({ user: createUser(), id_perusahaan: "invalid" }),
     { statusCode: 400 },
+  );
+});
+
+test("rejects switching to a non-main company when main companies are configured", async () => {
+  const service = createCompanyService({
+    companies: [
+      { id: 1, nama: "Company One", is_main: false },
+      { id: 3, nama: "Company Three", is_main: true },
+    ],
+    selectableCompanies: [{ id: 3, nama: "Company Three", is_main: true }],
+  });
+
+  await assert.rejects(
+    service.switchCompany({ user: createUser(), id_perusahaan: 1 }),
+    { statusCode: 403 },
   );
 });
 

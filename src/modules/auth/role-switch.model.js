@@ -1,4 +1,5 @@
 import pool from "../../config/db.js";
+import { getSelectableCompanyOptions } from "../../models/perusahaan.model.js";
 
 export const getAccountRoleById = async (userId) => {
   const [rows] = await pool.execute(
@@ -40,12 +41,7 @@ export const getAssignedRoleByName = async (userId, roleName) => {
   return rows[0] ?? null;
 };
 
-export const getCompanyOptions = async () => {
-  const [rows] = await pool.execute(
-    "SELECT id, nama FROM perusahaan ORDER BY nama, id",
-  );
-  return rows;
-};
+export const getCompanyOptions = getSelectableCompanyOptions;
 
 export const getCompanyById = async (companyId) => {
   const [rows] = await pool.execute(

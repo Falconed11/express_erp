@@ -1,5 +1,8 @@
 import { defaultAsyncController } from "../helpers/default.js";
-import PerusahaanService from "../services/perusahaan.service.js";
+import PerusahaanService, {
+  perusahaanMainService,
+  publicCompanyOptionsService,
+} from "../services/perusahaan.service.js";
 import { buildMonthlyDateRangeFromPeriod } from "../utils/periode.utils.js";
 
 const PerusahaanController = {
@@ -9,6 +12,24 @@ const PerusahaanController = {
       res,
       next,
     });
+  },
+  async getLoginOptions(req, res, next) {
+    defaultAsyncController(() => publicCompanyOptionsService(), {
+      req,
+      res,
+      next,
+    });
+  },
+  async updateMain(req, res, next) {
+    defaultAsyncController(
+      () =>
+        perusahaanMainService.updateMain({
+          id: req.params.id,
+          is_main: req.body?.is_main,
+          user: req.user,
+        }),
+      { req, res, next },
+    );
   },
   async getMonthlyReport(req, res, next) {
     defaultAsyncController(

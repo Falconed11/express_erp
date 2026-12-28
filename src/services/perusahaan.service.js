@@ -1,4 +1,5 @@
 import { getAll } from "../models/default.model.js";
+import * as PerusahaanModel from "../models/perusahaan.model.js";
 import { withTransaction } from "../helpers/transaction.js";
 import OperasionalKantorService from "./operasional-kantor.service.js";
 import PembayaranProyekService from "./pembayaran-proyek.service.js";
@@ -6,6 +7,51 @@ import PengeluaranProyekService from "./pengeluaran-proyek.service.js";
 import TransferBankService from "./transfer-bank.service.js";
 
 const table = "perusahaan";
+
+const createHttpError = (statusCode, message) =>
+  Object.assign(new Error(message), { statusCode });
+
+const isHighRole = (user) => {
+  if (user?.rank == null || user.rank === "") return false;
+  const rank = Number(user.rank);
+  return Number.isFinite(rank) && rank <= 20;
+};
+
+const normalizeMainFlag = (value) => {
+  if ([true, 1, "1", "true"].includes(value)) return true;
+  if ([false, 0, "0", "false"].includes(value)) return false;
+  throw createHttpError(400, "Status perusahaan utama tidak valid.");
+};
+
+export const createPerusahaanMainService = ({
+  setMain = PerusahaanModel.setMain,
+} = {}) => ({
+  async updateMain({ id, is_main, user }) {
+    if (!isHighRole(user)) {
+      throw createHttpError(
+        403,
+        "Hanya pengguna dengan peran tinggi yang dapat mengubah perusahaan utama.",
+      );
+    }
+
+    const companyId = Number(id);
+    if (!Number.isSafeInteger(companyId) || companyId <= 0) {
+      throw createHttpError(400, "ID perusahaan tidak valid.");
+    }
+
+    return setMain(companyId, normalizeMainFlag(is_main));
+  },
+});
+
+export const perusahaanMainService = createPerusahaanMainService();
+
+export const createPublicCompanyOptionsService = ({
+  getOptions = PerusahaanModel.getSelectableCompanyOptions,
+} = {}) => async () =>
+  (await getOptions()).map(({ id, nama }) => ({ id, nama }));
+
+export const publicCompanyOptionsService =
+  createPublicCompanyOptionsService();
 
 const PerusahaanService = {
   async get() {

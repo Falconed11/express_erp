@@ -113,6 +113,18 @@ export const createCompanySwitchService = ({
       throw createHttpError(404, "Perusahaan tidak ditemukan");
     }
 
+    const selectableCompanies = await getCompanyOptions();
+    if (
+      !selectableCompanies.some(
+        (selectableCompany) => Number(selectableCompany.id) === companyId,
+      )
+    ) {
+      throw createHttpError(
+        403,
+        "Hanya perusahaan utama yang dapat dipilih",
+      );
+    }
+
     const claims = {
       ...user,
       id_perusahaan: companyId,

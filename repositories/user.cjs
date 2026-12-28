@@ -169,10 +169,16 @@ const login = async ({ username, password, id_perusahaan }) => {
   }
 
   const [companies] = await pool.execute(
-    "SELECT id FROM perusahaan WHERE id = ?",
+    `SELECT id FROM perusahaan
+     WHERE id = ?
+       AND (is_main = 1 OR NOT EXISTS (
+         SELECT 1 FROM perusahaan WHERE is_main = 1
+       ))`,
     [id_perusahaan],
   );
-  if (companies.length === 0) throw new Error("Perusahaan tidak ditemukan");
+  if (companies.length === 0) {
+    throw new Error("Perusahaan bukan perusahaan utama atau tidak ditemukan");
+  }
 
   const [assignedRoles] = await pool.execute(
     "SELECT peran FROM user_roles WHERE id_user = ? ORDER BY peran",
