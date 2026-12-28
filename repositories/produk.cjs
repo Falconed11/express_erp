@@ -446,10 +446,18 @@ const buildAuditEntries = ({
   if (Object.keys(changes).length === 0) return [];
   return [
     {
-      table_name: "produk",
-      record_id: id_produk,
-      action,
-      changes,
+      operation_name:
+        action === "delete" ? "DELETE_PRODUK" : "UPDATE_PRODUK",
+      entity_id: id_produk,
+      changes: {
+        affected: [
+          {
+            entity: "produk",
+            record_id: id_produk,
+            changes,
+          },
+        ],
+      },
       changed_by,
       changed_at,
     },
@@ -458,16 +466,15 @@ const buildAuditEntries = ({
 
 const writeAuditEntries = async (conn, entries) => {
   if (!entries || entries.length === 0) return [];
-  const placeholders = entries.map(() => "(?, ?, ?, ?, ?, ?)").join(", ");
+  const placeholders = entries.map(() => "(?, ?, ?, ?, ?)").join(", ");
   const values = entries.flatMap((entry) => [
-    entry.table_name,
-    entry.record_id,
-    entry.action,
+    entry.operation_name,
+    entry.entity_id,
     JSON.stringify(entry.changes),
     entry.changed_by ?? null,
     entry.changed_at || getIndonesiaDateTime(),
   ]);
-  const sql = `INSERT INTO audit_log (table_name, record_id, action, changes, changed_by, changed_at) VALUES ${placeholders}`;
+  const sql = `INSERT INTO audit_log (operation_name, entity_id, changes, changed_by, changed_at) VALUES ${placeholders}`;
   await conn.execute(sql, values);
   return entries;
 };
@@ -602,17 +609,16 @@ const destroy = async ({ id, changed_by = null }) => {
   });
 
   if (entries.length > 0) {
-    const placeholders = entries.map(() => "(?, ?, ?, ?, ?, ?)").join(", ");
+    const placeholders = entries.map(() => "(?, ?, ?, ?, ?)").join(", ");
     const values = entries.flatMap((entry) => [
-      entry.table_name,
-      entry.record_id,
-      entry.action,
+      entry.operation_name,
+      entry.entity_id,
       JSON.stringify(entry.changes),
       entry.changed_by ?? null,
       entry.changed_at || getIndonesiaDateTime(),
     ]);
     await pool.execute(
-      `INSERT INTO audit_log (table_name, record_id, action, changes, changed_by, changed_at) VALUES ${placeholders}`,
+      `INSERT INTO audit_log (operation_name, entity_id, changes, changed_by, changed_at) VALUES ${placeholders}`,
       values,
     );
   }

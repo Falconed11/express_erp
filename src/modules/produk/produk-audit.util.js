@@ -16,6 +16,7 @@ export const PRODUCT_AUDIT_FIELDS = [
 ];
 
 import {
+  AUDIT_OPERATIONS,
   buildAuditEntry,
   normalizeAuditValue,
 } from "../../utils/audit.util.js";
@@ -31,8 +32,12 @@ export const buildProductAuditEntries = ({
   changed_at,
 }) => {
   return buildAuditEntry({
+    operationName:
+      action === "delete"
+        ? AUDIT_OPERATIONS.PRODUCT_DELETE
+        : AUDIT_OPERATIONS.PRODUCT_UPDATE,
+    entityId: id_produk,
     tableName: "produk",
-    recordId: id_produk,
     action,
     before,
     after,

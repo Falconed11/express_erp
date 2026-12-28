@@ -25,33 +25,59 @@ export const getIndonesiaDateTime = (value = new Date()) => {
   return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}`;
 };
 
+export const AUDIT_OPERATIONS = Object.freeze({
+  PRODUCT_UPDATE: "UPDATE_PRODUK",
+  PRODUCT_DELETE: "DELETE_PRODUK",
+  ATTENDANCE_CREATE: "CREATE_ATTENDANCE",
+  ATTENDANCE_CORRECT: "CORRECT_ATTENDANCE",
+});
+
 export const buildAuditEntry = ({
+  operationName,
+  entityId,
   tableName,
-  recordId,
   action,
   before = {},
   after = {},
   fields,
+  extra = {},
+  affected = [],
   changedBy,
   changedAt,
 }) => {
-  const changes = {};
+  const fieldChanges = {};
 
   for (const field of fields) {
     const beforeValue = normalizeAuditValue(before[field]);
     const afterValue = normalizeAuditValue(after[field]);
     if (beforeValue === afterValue) continue;
-    changes[field] = { before: beforeValue, after: afterValue };
+    fieldChanges[field] = { before: beforeValue, after: afterValue };
   }
 
-  if (Object.keys(changes).length === 0) return [];
+  if (
+    Object.keys(fieldChanges).length === 0 &&
+    Object.keys(extra).length === 0 &&
+    affected.length === 0
+  )
+    return [];
 
   return [
     {
-      table_name: tableName,
-      record_id: recordId,
-      action,
-      changes,
+      operation_name: operationName,
+      entity_id: entityId,
+      changes: {
+        affected:
+          affected.length > 0
+            ? affected
+            : [
+                {
+                  entity: tableName,
+                  record_id: entityId,
+                  changes: fieldChanges,
+                  ...extra,
+                },
+              ],
+      },
       changed_by: changedBy,
       changed_at: changedAt,
     },

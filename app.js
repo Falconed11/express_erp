@@ -147,7 +147,9 @@ import pembayaranProyekRoutes from "./src/routes/pembayaran-proyek.routes.js";
 import pengeluaranProyekRoutes from "./src/routes/pengeluaran-proyek.routes.js";
 import peristiwaCoaMapRoutes from "./src/modules/coa/peristiwa-coa-map.route.js";
 import peristiwaRoutes from "./src/modules/coa/peristiwa.route.js";
-import perusahaanRoutes from "./src/routes/perusahaan.routes.js";
+import perusahaanRoutes, {
+  publicPerusahaanRoutes,
+} from "./src/routes/perusahaan.routes.js";
 import produkRoutes from "./src/modules/produk/produk.routes.js";
 import produkKeluarRoutes from "./src/modules/produk-keluar/produk-keluar.routes.js";
 import produkMasukPembayaranRoutes from "./src/modules/produkmasuk-pembayaran/produkmasuk-pembayaran.route.js";
@@ -163,6 +165,7 @@ import liveChatRoutes from "./src/modules/live-chat/live-chat.route.js";
 import { createTargetSalesRouter } from "./src/modules/target-sales/target-sales.route.js";
 import { createReportGradesRouter } from "./src/modules/report-grades/report-grades.route.js";
 import { createAttendanceRouter } from "./src/modules/attendance/attendance.route.js";
+import { createAuditLogRouter } from "./src/modules/audit-log/audit-log.route.js";
 
 import errorMiddleware from "./src/middlewares/error.middleware.js";
 import verifyToken from "./src/middlewares/auth.middleware.js";
@@ -254,11 +257,12 @@ app.post("/api/login", async (req, res) => {
     res.status(400).json({ message: err.message });
   }
 });
-app.use("/api/v2/perusahaan", perusahaanRoutes);
+app.use("/api/v2/perusahaan", publicPerusahaanRoutes);
 
 // JWT verification middleware - protect all routes below
 app.use(verifyToken);
 
+app.use("/api/v2/perusahaan", perusahaanRoutes);
 app.use("/api/auth/role-switch", roleSwitchRoutes);
 
 app.get("/api/auth/me", (req, res) => {
@@ -266,6 +270,7 @@ app.get("/api/auth/me", (req, res) => {
 });
 
 app.use("/api/v2/app-config", appConfigRoutes);
+app.use("/api/v2/audit-log", createAuditLogRouter());
 app.use("/api/v2/attendance", createAttendanceRouter());
 app.use("/api/v2/lembur", lemburRoutes);
 app.use("/api/v2/jenis-lembur", jenisLemburRoutes);

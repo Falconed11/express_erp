@@ -2,6 +2,7 @@ import currency from "currency.js";
 import db from "../../config/knex.js";
 import priceDefaultRepository from "../../../repositories/produk-price-default.repository.cjs";
 import priceDefaultUtil from "../../../repositories/produk-price-default.util.cjs";
+import { AUDIT_OPERATIONS } from "../../utils/audit.util.js";
 
 const { calculatePrice, findProductDefault } = priceDefaultUtil;
 
@@ -127,10 +128,17 @@ const recalculateAffectedProducts = async (trx, beforeDefaults, actorId) => {
         updated_by: actorId,
       });
     auditEntries.push({
-      table_name: "produk",
-      record_id: product.id,
-      action: "update",
-      changes: JSON.stringify(changes),
+      operation_name: AUDIT_OPERATIONS.PRODUCT_UPDATE,
+      entity_id: product.id,
+      changes: JSON.stringify({
+        affected: [
+          {
+            entity: "produk",
+            record_id: product.id,
+            changes,
+          },
+        ],
+      }),
       changed_by: actorId,
       changed_at: trx.fn.now(),
     });

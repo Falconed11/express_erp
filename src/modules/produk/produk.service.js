@@ -136,16 +136,15 @@ const formatAuditDateTime = (value) => {
 
 const saveProductAuditEntries = async (entries, connection = db) => {
   if (!entries || entries.length === 0) return [];
-  const placeholders = entries.map(() => "(?, ?, ?, ?, ?, ?)").join(", ");
+  const placeholders = entries.map(() => "(?, ?, ?, ?, ?)").join(", ");
   const values = entries.flatMap((entry) => [
-    entry.table_name,
-    entry.record_id,
-    entry.action,
+    entry.operation_name,
+    entry.entity_id,
     JSON.stringify(entry.changes),
     entry.changed_by ?? null,
     entry.changed_at ?? getIndonesiaDateTime(),
   ]);
-  const sql = `INSERT INTO ${AUDIT_TABLE} (table_name, record_id, action, changes, changed_by, changed_at) VALUES ${placeholders}`;
+  const sql = `INSERT INTO ${AUDIT_TABLE} (operation_name, entity_id, changes, changed_by, changed_at) VALUES ${placeholders}`;
   await connection.execute(sql, values);
   return entries;
 };
@@ -309,22 +308,24 @@ const Service = {
   async getAuditLogs({
     id_produk,
     action,
+    operation_name,
     changed_by,
     date_from,
     date_to,
   } = {}) {
     const where = [];
     const values = [];
-    where.push("pal.table_name = ?");
-    values.push("produk");
 
     if (id_produk) {
-      where.push("pal.record_id = ?");
+      where.push("pal.entity_id = ?");
       values.push(id_produk);
     }
-    if (["update", "delete"].includes(action)) {
-      where.push("pal.action = ?");
-      values.push(action);
+    if (operation_name) {
+      where.push("pal.operation_name = ?");
+      values.push(operation_name);
+    } else if (["update", "delete"].includes(action)) {
+      where.push("pal.operation_name = ?");
+      values.push(action === "delete" ? "DELETE_PRODUK" : "UPDATE_PRODUK");
     }
     if (changed_by) {
       where.push("pal.changed_by = ?");
@@ -352,7 +353,7 @@ const Service = {
     return rows.map((row) => ({
       ...row,
       changed_at_wib: formatAuditDateTime(row.changed_at),
-      id_produk: row.record_id,
+      id_produk: row.entity_id,
       changes:
         typeof row.changes === "string"
           ? JSON.parse(row.changes)
