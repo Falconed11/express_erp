@@ -1,4 +1,15 @@
 import db from "../../config/knex.js";
+import { AUDIT_OPERATIONS } from "../../utils/audit.util.js";
+
+const parseJson = (value, fallback = {}) => {
+  if (!value) return fallback;
+  if (typeof value === "object") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+};
 
 const formatDate = (database, column, alias) =>
   database.raw("DATE_FORMAT(??, '%Y-%m-%d') as ??", [column, alias]);
@@ -298,6 +309,41 @@ export const createAttendanceModel = (database = db) => ({
     return recordQuery(database).where("attendance.id", id).first();
   },
 
+  async createManagedRecord({
+    note,
+    changed_by,
+    changed_by_name,
+    ...record
+  }) {
+    return database.transaction(async (trx) => {
+      const [id] = await trx("attendance_record").insert(record);
+      await trx("audit_log").insert({
+        operation_name: AUDIT_OPERATIONS.ATTENDANCE_CREATE,
+        entity_id: id,
+        changes: JSON.stringify({
+          affected: [
+            {
+              entity: "attendance_record",
+              record_id: id,
+              changes: {
+                check_in_at: { before: null, after: record.check_in_at },
+                check_out_at: { before: null, after: record.check_out_at },
+              },
+              note,
+              changed_by_name,
+            },
+          ],
+        }),
+        changed_by,
+      });
+      return recordQuery(trx).where("attendance.id", id).first();
+    });
+  },
+
+  async getEmployee(id) {
+    return database("karyawan").select("id").where({ id }).first();
+  },
+
   async getRecordForEmployeeDate(employeeId, date) {
     return recordQuery(database)
       .where("attendance.id_karyawan", employeeId)
@@ -335,11 +381,14 @@ export const createAttendanceModel = (database = db) => ({
       : null;
   },
 
-  async listRecords({ from, to, search, limit, offset }) {
+  async listRecords({ from, to, search, employeeId, limit, offset }) {
     const applyFilters = (query) => {
       query
         .where("attendance.attendance_date", ">=", from)
         .andWhere("attendance.attendance_date", "<=", to);
+      if (employeeId !== null && employeeId !== undefined) {
+        query.andWhere("attendance.id_karyawan", employeeId);
+      }
       if (search) query.where("employee.nama", "like", `%${search}%`);
       return query;
     };
@@ -377,7 +426,13 @@ export const createAttendanceModel = (database = db) => ({
         formatTime(database, "office_start", "office_start"),
         formatTime(database, "office_end", "office_end"),
       );
-    const [previousSchedule, periodSchedules, records, holidays] =
+    const [
+      previousSchedule,
+      periodSchedules,
+      records,
+      holidays,
+      correctionRows,
+    ] =
       await Promise.all([
         scheduleQuery()
           .where("effective_from", "<=", from)
@@ -393,11 +448,52 @@ export const createAttendanceModel = (database = db) => ({
           .orderBy("attendance.attendance_date"),
         database("attendance_holiday")
           .select(
+            "id",
             formatDate(database, "holiday_date", "holiday_date"),
             "name",
           )
           .whereBetween("holiday_date", [from, to]),
+        database("audit_log as audit")
+          .join(
+            "attendance_record as attendance",
+            "attendance.id",
+            "audit.entity_id",
+          )
+          .leftJoin("karyawan as actor", "actor.id", "audit.changed_by")
+          .select(
+            "audit.id",
+            "audit.entity_id as attendance_id",
+            "audit.operation_name",
+            "audit.changes",
+            "audit.changed_at",
+            database.raw(
+              "COALESCE(??, 'Pengguna') as ??",
+              ["actor.nama", "changed_by_name"],
+            ),
+          )
+          .where("attendance.id_karyawan", employeeId)
+          .whereIn("audit.operation_name", [
+            AUDIT_OPERATIONS.ATTENDANCE_CREATE,
+            AUDIT_OPERATIONS.ATTENDANCE_CORRECT,
+          ])
+          .andWhereBetween("attendance.attendance_date", [from, to])
+          .orderBy("audit.changed_at", "desc")
+          .orderBy("audit.id", "desc"),
       ]);
+    const latestAuditByAttendanceId = new Map();
+    for (const audit of correctionRows) {
+      const attendanceId = Number(audit.attendance_id);
+      const changes = parseJson(audit.changes);
+      const details = changes.affected?.find(
+        (item) => item.entity === "attendance_record",
+      );
+      audit.note = details?.note || "";
+      audit.changed_by_name =
+        details?.changed_by_name || audit.changed_by_name || "Pengguna";
+      if (!latestAuditByAttendanceId.has(attendanceId)) {
+        latestAuditByAttendanceId.set(attendanceId, audit);
+      }
+    }
     const schedules = [
       ...(previousSchedule ? [previousSchedule] : []),
       ...periodSchedules,
@@ -421,7 +517,15 @@ export const createAttendanceModel = (database = db) => ({
         ...schedule,
         weekly_holidays: weeklyHolidaysBySchedule.get(schedule.id) ?? [],
       })),
-      records,
+      records: records.map((record) => ({
+        ...record,
+        is_edited: latestAuditByAttendanceId.has(Number(record.id)),
+        correction_note:
+          latestAuditByAttendanceId.get(Number(record.id))?.note ?? null,
+        correction_by_name:
+          latestAuditByAttendanceId.get(Number(record.id))?.changed_by_name ??
+          null,
+      })),
       holidays,
     };
   },
@@ -457,37 +561,82 @@ export const createAttendanceModel = (database = db) => ({
         updated_by_name_snapshot: changed_by_name,
         updated_at: trx.fn.now(),
       });
-      await trx("attendance_correction_audit").insert({
-        attendance_id: id,
-        before_data: JSON.stringify(beforeData),
-        after_data: JSON.stringify(afterData),
-        note,
+      await trx("audit_log").insert({
+        operation_name: AUDIT_OPERATIONS.ATTENDANCE_CORRECT,
+        entity_id: id,
+        changes: JSON.stringify({
+          affected: [
+            {
+              entity: "attendance_record",
+              record_id: id,
+              changes: {
+                check_in_at: {
+                  before: beforeData.check_in_at,
+                  after: afterData.check_in_at,
+                },
+                check_out_at: {
+                  before: beforeData.check_out_at,
+                  after: afterData.check_out_at,
+                },
+              },
+              note,
+              changed_by_name,
+            },
+          ],
+        }),
         changed_by,
-        changed_by_name,
       });
       return recordQuery(trx).where("attendance.id", id).first();
     });
   },
 
   async getCorrectionHistory(id) {
-    return database("attendance_correction_audit as audit")
+    const rows = await database("audit_log as audit")
       .leftJoin("karyawan as actor", "actor.id", "audit.changed_by")
       .select(
         "audit.id",
-        "audit.attendance_id",
-        "audit.before_data",
-        "audit.after_data",
-        "audit.note",
+        "audit.entity_id",
+        "audit.operation_name",
+        "audit.changes",
         formatDateTime(database, "audit.changed_at", "changed_at"),
         "audit.changed_by",
         database.raw(
-          "COALESCE(??, ??) as ??",
-          ["audit.changed_by_name", "actor.nama", "changed_by_name"],
+          "COALESCE(??, 'Pengguna') as ??",
+          ["actor.nama", "changed_by_name"],
         ),
       )
-      .where("audit.attendance_id", id)
+      .where("audit.entity_id", id)
+      .whereIn("audit.operation_name", [
+        AUDIT_OPERATIONS.ATTENDANCE_CREATE,
+        AUDIT_OPERATIONS.ATTENDANCE_CORRECT,
+      ])
       .orderBy("audit.changed_at", "desc")
       .orderBy("audit.id", "desc");
+
+    return rows.map((row) => {
+      const changes = parseJson(row.changes);
+      const details = changes.affected?.find(
+        (item) => item.entity === "attendance_record",
+      );
+      const fields = details?.changes || {};
+      return {
+        id: row.id,
+        attendance_id: row.entity_id,
+        before_data: {
+          check_in_at: fields.check_in_at?.before ?? null,
+          check_out_at: fields.check_out_at?.before ?? null,
+        },
+        after_data: {
+          check_in_at: fields.check_in_at?.after ?? null,
+          check_out_at: fields.check_out_at?.after ?? null,
+        },
+        note: details?.note || "",
+        changed_at: row.changed_at,
+        changed_by: row.changed_by,
+        changed_by_name:
+          details?.changed_by_name || row.changed_by_name || "Pengguna",
+      };
+    });
   },
 });
 

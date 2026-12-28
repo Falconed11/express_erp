@@ -111,12 +111,22 @@ export const buildMonthlyAttendanceReport = ({
       is_absent: status === "absent",
       is_early_checkout: isEarlyCheckout,
       is_missing_checkout: isMissingCheckout,
+      holiday: dateHoliday
+        ? {
+            id: dateHoliday.id,
+            name: dateHoliday.name,
+          }
+        : null,
       attendance: record
         ? {
+            id: record.id,
             check_in_at: record.check_in_at,
             check_out_at: record.check_out_at,
             office_start: officeStart ?? null,
             office_end: officeEnd ?? null,
+            is_edited: Boolean(record.is_edited),
+            correction_note: record.correction_note ?? null,
+            correction_by_name: record.correction_by_name ?? null,
           }
         : null,
     });

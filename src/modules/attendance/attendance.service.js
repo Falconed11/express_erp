@@ -411,6 +411,72 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
       return buildRecordStatus(record);
     },
 
+    async createRecord(payload, user) {
+      assertManager(user);
+      const employeeId = parsePositiveId(payload?.employee_id, "Karyawan");
+      const attendanceDate = parseDate(
+        payload?.attendance_date,
+        "Tanggal absensi",
+      );
+      const checkInAt = parseDateTime(payload?.check_in_at, "Waktu check-in");
+      if (checkInAt.slice(0, 10) !== attendanceDate) {
+        throw httpError("Waktu check-in harus pada tanggal absensi.");
+      }
+      const checkOutAt =
+        payload?.check_out_at == null || payload.check_out_at === ""
+          ? null
+          : parseDateTime(payload.check_out_at, "Waktu check-out");
+      if (
+        checkOutAt &&
+        (checkOutAt.slice(0, 10) !== attendanceDate || checkOutAt <= checkInAt)
+      ) {
+        throw httpError("Waktu check-out harus setelah check-in pada tanggal yang sama.");
+      }
+      const note = String(payload?.note ?? "").trim();
+      if (!note || note.length > 500) {
+        throw httpError("Alasan penambahan wajib diisi (maksimal 500 karakter).");
+      }
+
+      if (!(await model.getEmployee(employeeId))) {
+        throw httpError("Karyawan tidak ditemukan.", 404);
+      }
+      const schedule = await model.getScheduleForDate(attendanceDate);
+      const { holiday } = await getHolidayData(attendanceDate, schedule);
+      try {
+        const record = await model.createManagedRecord({
+          id_karyawan: employeeId,
+          attendance_date: attendanceDate,
+          schedule_effective_from: schedule?.effective_from ?? null,
+          office_start_snapshot: schedule?.office_start ?? null,
+          office_end_snapshot: schedule?.office_end ?? null,
+          is_holiday_snapshot: isHoliday(attendanceDate, schedule, holiday),
+          check_in_at: checkInAt,
+          check_in_latitude: null,
+          check_in_longitude: null,
+          check_in_accuracy_m: null,
+          check_out_at: checkOutAt,
+          check_out_latitude: null,
+          check_out_longitude: null,
+          check_out_accuracy_m: null,
+          created_by: getAuditId(user),
+          updated_by: getAuditId(user),
+          updated_by_name_snapshot: getAuditName(user),
+          note,
+          changed_by: getAuditId(user),
+          changed_by_name: getAuditName(user),
+        });
+        return buildRecordStatus(record);
+      } catch (error) {
+        if (error?.code === "ER_DUP_ENTRY") {
+          throw httpError(
+            "Sudah ada catatan absensi untuk karyawan pada tanggal tersebut.",
+            409,
+          );
+        }
+        throw error;
+      }
+    },
+
     async settings(user) {
       assertManager(user);
       const current = getCurrentDateTime();
@@ -509,7 +575,9 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
     },
 
     async listRecords(query, user) {
-      assertManager(user);
+      const isManager = MANAGER_ROLES.has(user?.peran);
+      if (!isManager && user?.peran !== "sales") assertManager(user);
+      const employeeId = isManager ? null : getEmployeeId(user);
       const currentDate = getCurrentDateTime().date;
       const currentMonth = `${currentDate.slice(0, 7)}-01`;
       const from = query.from ? parseDate(query.from, "Tanggal awal") : currentMonth;
@@ -533,6 +601,7 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
         from,
         to,
         search,
+        employeeId,
         limit,
         offset,
       });
@@ -543,8 +612,12 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
     },
 
     async monthlyReport(query, user) {
-      assertManager(user);
+      const isManager = MANAGER_ROLES.has(user?.peran);
+      if (!isManager && user?.peran !== "sales") assertManager(user);
       const employeeId = parsePositiveId(query?.employee_id, "Karyawan");
+      if (!isManager && Number(user?.id_karyawan) !== employeeId) {
+        assertManager(user);
+      }
       const month = parseMonth(query?.month);
       const [year, monthNumber] = month.split("-").map(Number);
       const lastDay = new Date(Date.UTC(year, monthNumber, 0))

@@ -24,7 +24,9 @@ const createModel = (overrides = {}) => ({
   getScheduleForDate: async () => schedule,
   getHoliday: async () => null,
   getRecordForEmployeeDate: async () => null,
+  getEmployee: async (id) => ({ id }),
   createRecord: async (record) => ({ ...record, id: 1 }),
+  createManagedRecord: async (record) => ({ ...record, id: 1 }),
   checkOut: async () => null,
   getSettings: async () => ({ schedule }),
   saveSchedule: async () => {},
@@ -171,6 +173,90 @@ test("a concurrent duplicate check-in becomes a conflict", async () => {
   );
 });
 
+test("managers can add attendance on weekly holidays with audit context", async () => {
+  let submitted;
+  const service = createAttendanceService(
+    createModel({
+      createManagedRecord: async (record) => {
+        submitted = record;
+        return { ...record, id: 15 };
+      },
+    }),
+  );
+
+  const result = await service.createRecord(
+    {
+      employee_id: 12,
+      attendance_date: "2026-12-12",
+      check_in_at: "2026-12-12T09:05",
+      check_out_at: "2026-12-12T17:00",
+      note: "Form absensi manual",
+    },
+    manager,
+  );
+
+  assert.equal(submitted.id_karyawan, 12);
+  assert.equal(submitted.schedule_effective_from, schedule.effective_from);
+  assert.equal(submitted.is_holiday_snapshot, true);
+  assert.equal(submitted.check_in_latitude, null);
+  assert.equal(submitted.changed_by, manager.id_karyawan);
+  assert.equal(submitted.changed_by_name, manager.nama);
+  assert.equal(submitted.note, "Form absensi manual");
+  assert.equal(result.id, 15);
+});
+
+test("manual attendance creation requires a manager, valid times, and a reason", async () => {
+  const service = createAttendanceService(createModel());
+  const payload = {
+    employee_id: 12,
+    attendance_date: "2026-12-11",
+    check_in_at: "2026-12-11T09:00",
+    check_out_at: "",
+    note: "Penambahan manual",
+  };
+
+  await assert.rejects(
+    service.createRecord(payload, employee),
+    (error) => error.statusCode === 403,
+  );
+  await assert.rejects(
+    service.createRecord(
+      { ...payload, check_in_at: "2026-12-12T09:00" },
+      manager,
+    ),
+    /Waktu check-in harus pada tanggal absensi/,
+  );
+  await assert.rejects(
+    service.createRecord({ ...payload, note: "" }, manager),
+    /Alasan penambahan wajib diisi/,
+  );
+});
+
+test("duplicate manual attendance records return a conflict", async () => {
+  const service = createAttendanceService(
+    createModel({
+      createManagedRecord: async () => {
+        const error = new Error("Duplicate");
+        error.code = "ER_DUP_ENTRY";
+        throw error;
+      },
+    }),
+  );
+
+  await assert.rejects(
+    service.createRecord(
+      {
+        employee_id: 12,
+        attendance_date: "2026-12-11",
+        check_in_at: "2026-12-11T09:00",
+        note: "Penambahan manual",
+      },
+      manager,
+    ),
+    (error) => error.statusCode === 409,
+  );
+});
+
 test("check-out accepts missing GPS and records the server time", async () => {
   let submitted;
   const service = createAttendanceService(
@@ -281,7 +367,7 @@ test("monthly attendance report validates manager access and period", async () =
   await assert.rejects(
     service.monthlyReport(
       { employee_id: "12", month: "2026-02" },
-      employee,
+      { ...employee, peran: "staff" },
     ),
     (error) => error.statusCode === 403,
   );
@@ -308,6 +394,67 @@ test("monthly attendance report validates manager access and period", async () =
   assert.equal(report.month, "2024-02");
   assert.deepEqual(report.employee, { id: 12, name: "Karyawan" });
   assert.equal(report.days.length, 29);
+});
+
+test("sales can read only their own monthly attendance report", async () => {
+  let reportEmployeeId;
+  const service = createAttendanceService(
+    createModel({
+      getMonthlyReportData: async (employeeId) => {
+        reportEmployeeId = employeeId;
+        return {
+          employee: { id: employeeId, name: "Karyawan" },
+          schedules: [],
+          records: [],
+          holidays: [],
+        };
+      },
+    }),
+  );
+
+  const report = await service.monthlyReport(
+    { employee_id: "12", month: "2026-02" },
+    employee,
+  );
+  assert.equal(reportEmployeeId, 12);
+  assert.equal(report.employee.id, 12);
+  await assert.rejects(
+    service.monthlyReport(
+      { employee_id: "13", month: "2026-02" },
+      employee,
+    ),
+    (error) => error.statusCode === 403,
+  );
+});
+
+test("sales can list only their own attendance records", async () => {
+  let recordFilters;
+  const service = createAttendanceService(
+    createModel({
+      listRecords: async (filters) => {
+        recordFilters = filters;
+        return { items: [], total: 0 };
+      },
+    }),
+  );
+
+  await service.listRecords({ from: "2026-12-01", to: "2026-12-28" }, employee);
+  assert.equal(recordFilters.employeeId, 12);
+
+  await assert.rejects(
+    service.listRecords(
+      { from: "2026-12-01", to: "2026-12-28" },
+      { ...employee, id_karyawan: null },
+    ),
+    (error) => error.statusCode === 403,
+  );
+  await assert.rejects(
+    service.listRecords(
+      { from: "2026-12-01", to: "2026-12-28" },
+      { ...employee, peran: "staff" },
+    ),
+    (error) => error.statusCode === 403,
+  );
 });
 
 test("monthly attendance report returns not found for an unknown employee", async () => {

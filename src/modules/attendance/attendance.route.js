@@ -21,6 +21,7 @@ export const createAttendanceRouter = () => {
   router.delete("/holidays/:id", controller.removeHoliday);
   router.get("/report", controller.monthlyReport);
   router.get("/records", controller.listRecords);
+  router.post("/records", controller.createRecord);
   router.patch("/records/:id", controller.correctRecord);
   router.get("/records/:id/audit", controller.correctionHistory);
 

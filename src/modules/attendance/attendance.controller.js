@@ -19,6 +19,13 @@ export const createAttendanceController = (service) => ({
     );
   },
 
+  createRecord(req, res, next) {
+    defaultAsyncController(
+      () => service.createRecord(req.body ?? {}, req.user),
+      { req, res, next },
+    );
+  },
+
   settings(req, res, next) {
     defaultAsyncController(() => service.settings(req.user), { req, res, next });
   },
