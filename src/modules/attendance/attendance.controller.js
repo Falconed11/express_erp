@@ -94,6 +94,13 @@ export const createAttendanceController = (service) => ({
     );
   },
 
+  setRecordActive(req, res, next) {
+    defaultAsyncController(
+      () => service.setRecordActive(req.params.id, req.body ?? {}, req.user),
+      { req, res, next },
+    );
+  },
+
   correctionHistory(req, res, next) {
     defaultAsyncController(
       () => service.correctionHistory(req.params.id, req.user),

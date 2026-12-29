@@ -56,6 +56,7 @@ test("monthly report classifies attendance, holidays, absence, and incomplete da
   assert.deepEqual(report.summary, {
     scheduled_workdays: 19,
     present: 2,
+    izin: 0,
     late: 1,
     absent: 1,
     holidays: 9,
@@ -74,6 +75,41 @@ test("monthly report classifies attendance, holidays, absence, and incomplete da
   assert.equal(report.days[4].attendance.is_edited, false);
   assert.equal(report.days[4].attendance.correction_note, null);
   assert.equal(report.days[4].attendance.correction_by_name, null);
+});
+
+test("monthly reports count izin separately from presence and absence", () => {
+  const report = buildMonthlyAttendanceReport({
+    month: "2026-02",
+    employee: { id: 12, name: "Karyawan" },
+    today: "2026-02-06",
+    currentTime: "16:00:00",
+    schedules: [
+      {
+        effective_from: "2026-01-01",
+        office_start: "09:00:00",
+        office_end: "17:00:00",
+        weekly_holidays: [0, 6],
+      },
+    ],
+    holidays: [],
+    records: [
+      {
+        id: 43,
+        attendance_date: "2026-02-04",
+        attendance_status: "izin",
+        attendance_reason: "Izin sakit",
+        check_in_at: null,
+        check_out_at: null,
+      },
+    ],
+  });
+
+  assert.equal(report.days[3].status, "izin");
+  assert.equal(report.days[3].is_present, false);
+  assert.equal(report.days[3].is_absent, false);
+  assert.equal(report.days[3].attendance.attendance_reason, "Izin sakit");
+  assert.equal(report.summary.izin, 1);
+  assert.equal(report.summary.present, 0);
 });
 
 test("monthly report applies schedule changes by effective date and handles leap days", () => {

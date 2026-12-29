@@ -22,6 +22,7 @@ export const createAttendanceRouter = () => {
   router.get("/report", controller.monthlyReport);
   router.get("/records", controller.listRecords);
   router.post("/records", controller.createRecord);
+  router.patch("/records/:id/active", controller.setRecordActive);
   router.patch("/records/:id", controller.correctRecord);
   router.get("/records/:id/audit", controller.correctionHistory);
 

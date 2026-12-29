@@ -58,14 +58,17 @@ export const buildMonthlyAttendanceReport = ({
       record?.office_start_snapshot ?? effectiveSchedule?.office_start;
     const officeEnd =
       record?.office_end_snapshot ?? effectiveSchedule?.office_end;
+    const isIzin = record?.attendance_status === "izin";
     const isLate = Boolean(
       record &&
+        !isIzin &&
         isScheduledWorkday &&
         officeStart &&
         toComparableTime(record.check_in_at) > toComparableTime(officeStart),
     );
     const isEarlyCheckout = Boolean(
       record &&
+        !isIzin &&
         isScheduledWorkday &&
         record.check_out_at &&
         officeEnd &&
@@ -76,13 +79,16 @@ export const buildMonthlyAttendanceReport = ({
       date === today && officeEnd && currentTime >= toComparableTime(officeEnd);
     const isMissingCheckout = Boolean(
       record &&
+        !isIzin &&
         isScheduledWorkday &&
         !record.check_out_at &&
         (isPastDate || currentWorkdayEnded),
     );
 
     let status;
-    if (!effectiveSchedule) {
+    if (isIzin) {
+      status = "izin";
+    } else if (!effectiveSchedule) {
       status = record ? "recorded_unconfigured" : "unconfigured";
     } else if (isHoliday) {
       status = record ? "holiday_attendance" : "holiday";
@@ -106,7 +112,7 @@ export const buildMonthlyAttendanceReport = ({
         dateHoliday?.name ??
         (isWeeklyHoliday ? "Libur mingguan" : isHoliday ? "Hari libur" : null),
       is_scheduled_workday: isScheduledWorkday,
-      is_present: Boolean(record && isScheduledWorkday),
+      is_present: Boolean(record && !isIzin && isScheduledWorkday),
       is_late: isLate,
       is_absent: status === "absent",
       is_early_checkout: isEarlyCheckout,
@@ -122,6 +128,8 @@ export const buildMonthlyAttendanceReport = ({
             id: record.id,
             check_in_at: record.check_in_at,
             check_out_at: record.check_out_at,
+            attendance_status: record.attendance_status ?? "hadir",
+            attendance_reason: record.attendance_reason ?? null,
             office_start: officeStart ?? null,
             office_end: officeEnd ?? null,
             is_edited: Boolean(record.is_edited),
@@ -140,6 +148,7 @@ export const buildMonthlyAttendanceReport = ({
     summary: {
       scheduled_workdays: days.filter((day) => day.is_scheduled_workday).length,
       present: days.filter((day) => day.is_present).length,
+      izin: days.filter((day) => day.status === "izin").length,
       late: days.filter((day) => day.is_late).length,
       absent: days.filter((day) => day.is_absent).length,
       holidays: days.filter((day) => day.is_holiday).length,

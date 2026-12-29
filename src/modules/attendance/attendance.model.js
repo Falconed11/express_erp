@@ -11,6 +11,9 @@ const parseJson = (value, fallback = {}) => {
   }
 };
 
+const isAttendanceActive = (value) =>
+  value !== false && Number(value) !== 0;
+
 const formatDate = (database, column, alias) =>
   database.raw("DATE_FORMAT(??, '%Y-%m-%d') as ??", [column, alias]);
 
@@ -49,6 +52,9 @@ const recordQuery = (database) =>
         "office_end_snapshot",
       ),
       "attendance.is_holiday_snapshot",
+      "attendance.is_active",
+      "attendance.attendance_status",
+      "attendance.attendance_reason",
       formatDateTime(database, "attendance.check_in_at", "check_in_at"),
       "attendance.check_in_latitude",
       "attendance.check_in_longitude",
@@ -328,6 +334,14 @@ export const createAttendanceModel = (database = db) => ({
               changes: {
                 check_in_at: { before: null, after: record.check_in_at },
                 check_out_at: { before: null, after: record.check_out_at },
+                attendance_status: {
+                  before: null,
+                  after: record.attendance_status,
+                },
+                attendance_reason: {
+                  before: null,
+                  after: record.attendance_reason,
+                },
               },
               note,
               changed_by_name,
@@ -366,7 +380,9 @@ export const createAttendanceModel = (database = db) => ({
         id_karyawan: employeeId,
         attendance_date: date,
       })
+      .where("is_active", true)
       .whereNull("check_out_at")
+      .whereNot("attendance_status", "izin")
       .update({
         check_out_at: checkOutAt,
         check_out_latitude: latitude,
@@ -381,11 +397,20 @@ export const createAttendanceModel = (database = db) => ({
       : null;
   },
 
-  async listRecords({ from, to, search, employeeId, limit, offset }) {
+  async listRecords({
+    from,
+    to,
+    search,
+    employeeId,
+    includeInactive,
+    limit,
+    offset,
+  }) {
     const applyFilters = (query) => {
       query
         .where("attendance.attendance_date", ">=", from)
         .andWhere("attendance.attendance_date", "<=", to);
+      if (!includeInactive) query.andWhere("attendance.is_active", true);
       if (employeeId !== null && employeeId !== undefined) {
         query.andWhere("attendance.id_karyawan", employeeId);
       }
@@ -410,6 +435,69 @@ export const createAttendanceModel = (database = db) => ({
         .first(),
     ]);
     return { items, total: Number(count?.total ?? 0) };
+  },
+
+  async setRecordActive({
+    id,
+    is_active,
+    changed_by,
+    changed_by_name,
+  }) {
+    return database.transaction(async (trx) => {
+      const current = await recordQuery(trx).where("attendance.id", id).first();
+      if (!current) return null;
+      const currentIsActive = isAttendanceActive(current.is_active);
+      if (currentIsActive === is_active) return current;
+
+      await trx("attendance_record").where({ id }).update({
+        is_active,
+        updated_by: changed_by,
+        updated_by_name_snapshot: changed_by_name,
+        updated_at: trx.fn.now(),
+      });
+      await trx("audit_log").insert({
+        operation_name: is_active
+          ? AUDIT_OPERATIONS.ATTENDANCE_REACTIVATE
+          : AUDIT_OPERATIONS.ATTENDANCE_DEACTIVATE,
+        entity_id: id,
+        changes: JSON.stringify({
+          affected: [
+            {
+              entity: "attendance_record",
+              record_id: id,
+              changes: {
+                check_in_at: {
+                  before: current.check_in_at,
+                  after: current.check_in_at,
+                },
+                check_out_at: {
+                  before: current.check_out_at,
+                  after: current.check_out_at,
+                },
+                attendance_status: {
+                  before: current.attendance_status,
+                  after: current.attendance_status,
+                },
+                attendance_reason: {
+                  before: current.attendance_reason,
+                  after: current.attendance_reason,
+                },
+                is_active: {
+                  before: currentIsActive,
+                  after: is_active,
+                },
+              },
+              note: is_active
+                ? "Catatan absensi diaktifkan kembali."
+                : "Catatan absensi dinonaktifkan.",
+              changed_by_name,
+            },
+          ],
+        }),
+        changed_by,
+      });
+      return recordQuery(trx).where("attendance.id", id).first();
+    });
   },
 
   async getMonthlyReportData(employeeId, from, to) {
@@ -444,6 +532,7 @@ export const createAttendanceModel = (database = db) => ({
           .orderBy("effective_from"),
         recordQuery(database)
           .where("attendance.id_karyawan", employeeId)
+          .andWhere("attendance.is_active", true)
           .andWhereBetween("attendance.attendance_date", [from, to])
           .orderBy("attendance.attendance_date"),
         database("attendance_holiday")
@@ -475,6 +564,8 @@ export const createAttendanceModel = (database = db) => ({
           .whereIn("audit.operation_name", [
             AUDIT_OPERATIONS.ATTENDANCE_CREATE,
             AUDIT_OPERATIONS.ATTENDANCE_CORRECT,
+            AUDIT_OPERATIONS.ATTENDANCE_DEACTIVATE,
+            AUDIT_OPERATIONS.ATTENDANCE_REACTIVATE,
           ])
           .andWhereBetween("attendance.attendance_date", [from, to])
           .orderBy("audit.changed_at", "desc")
@@ -520,6 +611,7 @@ export const createAttendanceModel = (database = db) => ({
       records: records.map((record) => ({
         ...record,
         is_edited: latestAuditByAttendanceId.has(Number(record.id)),
+        is_active: isAttendanceActive(record.is_active),
         correction_note:
           latestAuditByAttendanceId.get(Number(record.id))?.note ?? null,
         correction_by_name:
@@ -542,6 +634,8 @@ export const createAttendanceModel = (database = db) => ({
     id,
     check_in_at,
     check_out_at,
+    attendance_status,
+    attendance_reason,
     note,
     changed_by,
     changed_by_name,
@@ -552,11 +646,20 @@ export const createAttendanceModel = (database = db) => ({
       const beforeData = {
         check_in_at: current.check_in_at,
         check_out_at: current.check_out_at,
+        attendance_status: current.attendance_status,
+        attendance_reason: current.attendance_reason,
       };
-      const afterData = { check_in_at, check_out_at };
+      const afterData = {
+        check_in_at,
+        check_out_at,
+        attendance_status,
+        attendance_reason,
+      };
       await trx("attendance_record").where({ id }).update({
         check_in_at,
         check_out_at,
+        attendance_status,
+        attendance_reason,
         updated_by: changed_by,
         updated_by_name_snapshot: changed_by_name,
         updated_at: trx.fn.now(),
@@ -577,6 +680,14 @@ export const createAttendanceModel = (database = db) => ({
                 check_out_at: {
                   before: beforeData.check_out_at,
                   after: afterData.check_out_at,
+                },
+                attendance_status: {
+                  before: beforeData.attendance_status,
+                  after: afterData.attendance_status,
+                },
+                attendance_reason: {
+                  before: beforeData.attendance_reason,
+                  after: afterData.attendance_reason,
                 },
               },
               note,
@@ -609,6 +720,8 @@ export const createAttendanceModel = (database = db) => ({
       .whereIn("audit.operation_name", [
         AUDIT_OPERATIONS.ATTENDANCE_CREATE,
         AUDIT_OPERATIONS.ATTENDANCE_CORRECT,
+        AUDIT_OPERATIONS.ATTENDANCE_DEACTIVATE,
+        AUDIT_OPERATIONS.ATTENDANCE_REACTIVATE,
       ])
       .orderBy("audit.changed_at", "desc")
       .orderBy("audit.id", "desc");
@@ -625,10 +738,24 @@ export const createAttendanceModel = (database = db) => ({
         before_data: {
           check_in_at: fields.check_in_at?.before ?? null,
           check_out_at: fields.check_out_at?.before ?? null,
+          attendance_status:
+            fields.attendance_status?.before ??
+            (row.operation_name === AUDIT_OPERATIONS.ATTENDANCE_CREATE
+              ? null
+              : "hadir"),
+          attendance_reason: fields.attendance_reason?.before ?? null,
+          is_active:
+            fields.is_active?.before ??
+            (row.operation_name === AUDIT_OPERATIONS.ATTENDANCE_CREATE
+              ? null
+              : true),
         },
         after_data: {
           check_in_at: fields.check_in_at?.after ?? null,
           check_out_at: fields.check_out_at?.after ?? null,
+          attendance_status: fields.attendance_status?.after ?? "hadir",
+          attendance_reason: fields.attendance_reason?.after ?? null,
+          is_active: fields.is_active?.after ?? true,
         },
         note: details?.note || "",
         changed_at: row.changed_at,

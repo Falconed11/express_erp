@@ -48,6 +48,11 @@ const createModel = (overrides = {}) => ({
   listRecords: async () => ({ items: [], total: 0 }),
   getRecordDate: async () => null,
   correctRecord: async () => null,
+  setRecordActive: async ({ id, is_active }) => ({
+    id,
+    is_active,
+    attendance_status: "hadir",
+  }),
   getCorrectionHistory: async () => [],
   ...overrides,
 });
@@ -205,6 +210,48 @@ test("managers can add attendance on weekly holidays with audit context", async 
   assert.equal(result.id, 15);
 });
 
+test("managers can add a full-day izin entry with a required reason", async () => {
+  let submitted;
+  const service = createAttendanceService(
+    createModel({
+      createManagedRecord: async (record) => {
+        submitted = record;
+        return { ...record, id: 16 };
+      },
+    }),
+  );
+
+  const result = await service.createRecord(
+    {
+      employee_id: 12,
+      attendance_date: "2026-12-11",
+      attendance_status: "izin",
+      check_in_at: "",
+      check_out_at: "",
+      note: "Izin sakit",
+    },
+    manager,
+  );
+
+  assert.equal(submitted.attendance_status, "izin");
+  assert.equal(submitted.attendance_reason, "Izin sakit");
+  assert.equal(submitted.check_in_at, null);
+  assert.equal(submitted.check_out_at, null);
+  assert.equal(result.status, "izin");
+  await assert.rejects(
+    service.createRecord(
+      {
+        employee_id: 12,
+        attendance_date: "2026-12-11",
+        attendance_status: "izin",
+        note: "",
+      },
+      manager,
+    ),
+    /Alasan penambahan wajib diisi/,
+  );
+});
+
 test("manual attendance creation requires a manager, valid times, and a reason", async () => {
   const service = createAttendanceService(createModel());
   const payload = {
@@ -335,14 +382,18 @@ test("only managers can change the schedule and holidays", async () => {
   assert.equal(result.schedule, schedule);
 });
 
-test("managers can list all one-off holidays", async () => {
+test("employees with profiles can read one-off holidays", async () => {
   const holidays = [{ id: 4, holiday_date: "2020-01-01", name: "Libur" }];
   const service = createAttendanceService(
     createModel({ listHolidays: async () => holidays }),
   );
+  const staff = { id: 20, id_karyawan: 24, peran: "staff" };
 
-  await assert.rejects(service.listHolidays(employee), (error) =>
-    error.statusCode === 403,
+  assert.equal(await service.listHolidays(employee), holidays);
+  assert.equal(await service.listHolidays(staff), holidays);
+  await assert.rejects(
+    service.listHolidays({ ...staff, id_karyawan: null }),
+    (error) => error.statusCode === 403,
   );
   assert.equal(await service.listHolidays(manager), holidays);
 });
@@ -427,7 +478,7 @@ test("sales can read only their own monthly attendance report", async () => {
   );
 });
 
-test("sales can list only their own attendance records", async () => {
+test("employees can list only their own attendance records", async () => {
   let recordFilters;
   const service = createAttendanceService(
     createModel({
@@ -440,6 +491,15 @@ test("sales can list only their own attendance records", async () => {
 
   await service.listRecords({ from: "2026-12-01", to: "2026-12-28" }, employee);
   assert.equal(recordFilters.employeeId, 12);
+  assert.equal(recordFilters.includeInactive, false);
+
+  const staff = { id: 20, id_karyawan: 24, peran: "staff" };
+  await service.listRecords(
+    { from: "2026-12-01", to: "2026-12-28" },
+    staff,
+  );
+  assert.equal(recordFilters.employeeId, 24);
+  assert.equal(recordFilters.includeInactive, false);
 
   await assert.rejects(
     service.listRecords(
@@ -451,9 +511,71 @@ test("sales can list only their own attendance records", async () => {
   await assert.rejects(
     service.listRecords(
       { from: "2026-12-01", to: "2026-12-28" },
-      { ...employee, peran: "staff" },
+      { ...staff, id_karyawan: null },
     ),
     (error) => error.statusCode === 403,
+  );
+  await assert.rejects(
+    service.listRecords(
+      { from: "2026-12-01", to: "2026-12-28", include_inactive: "true" },
+      staff,
+    ),
+    (error) => error.statusCode === 403,
+  );
+});
+
+test("managers can include inactive attendance records in the list", async () => {
+  let recordFilters;
+  const service = createAttendanceService(
+    createModel({
+      listRecords: async (filters) => {
+        recordFilters = filters;
+        return { items: [], total: 0 };
+      },
+    }),
+  );
+
+  await service.listRecords({ include_inactive: "true" }, manager);
+  assert.equal(recordFilters.employeeId, null);
+  assert.equal(recordFilters.includeInactive, true);
+});
+
+test("only managers can deactivate and reactivate attendance records", async () => {
+  let activeChange;
+  const service = createAttendanceService(
+    createModel({
+      setRecordActive: async (value) => {
+        activeChange = value;
+        return {
+          id: value.id,
+          is_active: value.is_active,
+          attendance_status: "hadir",
+        };
+      },
+    }),
+  );
+
+  const deactivated = await service.setRecordActive(
+    4,
+    { is_active: false },
+    manager,
+  );
+  assert.equal(activeChange.is_active, false);
+  assert.equal(activeChange.changed_by, manager.id_karyawan);
+  assert.equal(deactivated.status, "inactive");
+  const reactivated = await service.setRecordActive(
+    4,
+    { is_active: true },
+    manager,
+  );
+  assert.equal(reactivated.status, "checked_in");
+  await assert.rejects(
+    service.setRecordActive(4, { is_active: false }, employee),
+    (error) => error.statusCode === 403,
+  );
+  await assert.rejects(
+    service.setRecordActive(4, { is_active: "false" }, manager),
+    /Status aktif absensi tidak valid/,
   );
 });
 
@@ -662,4 +784,79 @@ test("corrections retain the manager identity and reason for the audit log", asy
   assert.equal(correction.changed_by, 3);
   assert.equal(correction.changed_by_name, "Manager");
   assert.equal(correction.note, "Koreksi berdasarkan formulir");
+});
+
+test("managers can correct an attendance record to full-day izin", async () => {
+  let correction;
+  const service = createAttendanceService(
+    createModel({
+      getRecordDate: async () => "2026-12-11",
+      correctRecord: async (value) => {
+        correction = value;
+        return {
+          id: value.id,
+          attendance_status: value.attendance_status,
+          attendance_reason: value.attendance_reason,
+          check_in_at: value.check_in_at,
+          check_out_at: value.check_out_at,
+        };
+      },
+    }),
+  );
+
+  const result = await service.correctRecord(
+    4,
+    {
+      attendance_status: "izin",
+      check_in_at: "",
+      check_out_at: "",
+      note: "Izin keperluan keluarga",
+    },
+    manager,
+  );
+
+  assert.equal(correction.attendance_status, "izin");
+  assert.equal(correction.attendance_reason, "Izin keperluan keluarga");
+  assert.equal(correction.check_in_at, null);
+  assert.equal(correction.check_out_at, null);
+  assert.equal(result.status, "izin");
+});
+
+test("employees cannot check out a day recorded as izin", async () => {
+  const service = createAttendanceService(
+    createModel({
+      getRecordForEmployeeDate: async () => ({
+        id: 4,
+        attendance_status: "izin",
+        check_out_at: null,
+      }),
+    }),
+    { now: () => new Date("2026-12-11T03:30:00.000Z") },
+  );
+
+  await assert.rejects(service.checkOut({}, employee), /tercatat sebagai izin/);
+});
+
+test("employee status reports izin without attendance warnings", async () => {
+  const service = createAttendanceService(
+    createModel({
+      getRecordForEmployeeDate: async () => ({
+        id: 4,
+        attendance_status: "izin",
+        attendance_reason: "Izin sakit",
+        check_in_at: null,
+        check_out_at: null,
+        office_start_snapshot: "09:00:00",
+        office_end_snapshot: "17:00:00",
+        is_holiday_snapshot: 0,
+      }),
+    }),
+    { now: () => new Date("2026-12-11T10:30:00.000Z") },
+  );
+
+  const result = await service.me(employee);
+  assert.equal(result.status, "izin");
+  assert.equal(result.record.status, "izin");
+  assert.deepEqual(result.warnings, []);
+  assert.equal(result.can_check_out, false);
 });

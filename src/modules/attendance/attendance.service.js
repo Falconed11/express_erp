@@ -2,6 +2,7 @@ import { buildMonthlyAttendanceReport } from "./attendance-report.utils.js";
 
 const TIME_ZONE = "Asia/Jakarta";
 const MANAGER_ROLES = new Set(["admin", "owner", "super"]);
+const ATTENDANCE_STATUSES = new Set(["hadir", "izin"]);
 const WEEKDAY_COUNT = 7;
 
 const httpError = (message, statusCode = 400) =>
@@ -96,6 +97,14 @@ const parseDateTime = (value, label) => {
   const [date, time] = value.split("T");
   parseDate(date, label);
   return `${date} ${parseTime(time, label)}`;
+};
+
+const parseAttendanceStatus = (value) => {
+  const status = value ?? "hadir";
+  if (!ATTENDANCE_STATUSES.has(status)) {
+    throw httpError("Status absensi tidak valid.");
+  }
+  return status;
 };
 
 const parseCoordinate = (value, label, min, max) => {
@@ -204,6 +213,12 @@ const toComparableTime = (value) => {
 };
 
 const buildRecordStatus = (record) => {
+  if (record.is_active === false || Number(record.is_active) === 0) {
+    return { ...record, is_late: false, status: "inactive" };
+  }
+  if (record.attendance_status === "izin") {
+    return { ...record, is_late: false, status: "izin" };
+  }
   const late =
     Number(record.is_holiday_snapshot) !== 1 &&
     record.office_start_snapshot &&
@@ -291,8 +306,10 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
       employeeId,
       current.date,
     );
+    const isRecordActive =
+      !record || (record.is_active !== false && Number(record.is_active) !== 0);
     const warnings = [];
-    if (schedule && !isTodayHoliday) {
+    if (schedule && !isTodayHoliday && isRecordActive) {
       const officeStart = toComparableTime(schedule.office_start);
       const officeEnd = toComparableTime(schedule.office_end);
       if (
@@ -310,25 +327,29 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
         warnings.push("missing_checkout");
       }
     }
-    const status = !schedule
-      ? "schedule_unconfigured"
-      : isTodayHoliday
-        ? !record
-          ? "holiday"
-          : record.check_out_at
-            ? "holiday_complete"
-            : "holiday_checked_in"
-        : !record
-          ? warnings.includes("late")
-            ? "late_not_checked_in"
-            : "not_checked_in"
-          : record.check_out_at
-            ? "complete"
-            : warnings.includes("missing_checkout")
-              ? "checkout_overdue"
-              : warnings.includes("late")
-                ? "late_checked_in"
-                : "checked_in";
+    const status = record && !isRecordActive
+      ? "inactive"
+      : record?.attendance_status === "izin"
+        ? "izin"
+      : !schedule
+        ? "schedule_unconfigured"
+        : isTodayHoliday
+          ? !record
+            ? "holiday"
+            : record.check_out_at
+              ? "holiday_complete"
+              : "holiday_checked_in"
+          : !record
+            ? warnings.includes("late")
+              ? "late_not_checked_in"
+              : "not_checked_in"
+            : record.check_out_at
+              ? "complete"
+              : warnings.includes("missing_checkout")
+                ? "checkout_overdue"
+                : warnings.includes("late")
+                  ? "late_checked_in"
+                  : "checked_in";
 
     return {
       date: current.date,
@@ -342,7 +363,12 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
       status,
       warnings,
       can_check_in: Boolean(schedule && !record),
-      can_check_out: Boolean(record && !record.check_out_at),
+      can_check_out: Boolean(
+        record &&
+          isRecordActive &&
+          record.attendance_status !== "izin" &&
+          !record.check_out_at,
+      ),
     };
   };
 
@@ -359,6 +385,16 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
         throw httpError("Jam kerja belum dikonfigurasi oleh manajemen.", 409);
       }
       const { holiday } = await getHolidayData(current.date, schedule);
+      const existing = await model.getRecordForEmployeeDate(
+        employeeId,
+        current.date,
+      );
+      if (existing && Number(existing.is_active) === 0) {
+        throw httpError(
+          "Catatan absensi hari ini nonaktif. Minta manajer mengaktifkannya kembali.",
+          409,
+        );
+      }
       const location = parseLocation(payload);
       try {
         const record = await model.createRecord({
@@ -368,6 +404,8 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
           office_start_snapshot: schedule.office_start,
           office_end_snapshot: schedule.office_end,
           is_holiday_snapshot: isHoliday(current.date, schedule, holiday),
+          attendance_status: "hadir",
+          attendance_reason: null,
           check_in_at: `${current.date} ${current.time}`,
           check_in_latitude: location.latitude,
           check_in_longitude: location.longitude,
@@ -406,6 +444,18 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
         if (!existing) {
           throw httpError("Anda belum check-in hari ini.", 409);
         }
+        if (existing.attendance_status === "izin") {
+          throw httpError("Hari ini tercatat sebagai izin.", 409);
+        }
+        if (
+          existing.is_active === false ||
+          Number(existing.is_active) === 0
+        ) {
+          throw httpError(
+            "Catatan absensi hari ini nonaktif. Minta manajer mengaktifkannya kembali.",
+            409,
+          );
+        }
         throw httpError("Anda sudah check-out hari ini.", 409);
       }
       return buildRecordStatus(record);
@@ -418,17 +468,27 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
         payload?.attendance_date,
         "Tanggal absensi",
       );
-      const checkInAt = parseDateTime(payload?.check_in_at, "Waktu check-in");
-      if (checkInAt.slice(0, 10) !== attendanceDate) {
+      const attendanceStatus = parseAttendanceStatus(
+        payload?.attendance_status,
+      );
+      const checkInAt =
+        attendanceStatus === "izin"
+          ? null
+          : parseDateTime(payload?.check_in_at, "Waktu check-in");
+      if (checkInAt && checkInAt.slice(0, 10) !== attendanceDate) {
         throw httpError("Waktu check-in harus pada tanggal absensi.");
       }
       const checkOutAt =
-        payload?.check_out_at == null || payload.check_out_at === ""
+        attendanceStatus === "izin" ||
+        payload?.check_out_at == null ||
+        payload.check_out_at === ""
           ? null
           : parseDateTime(payload.check_out_at, "Waktu check-out");
       if (
         checkOutAt &&
-        (checkOutAt.slice(0, 10) !== attendanceDate || checkOutAt <= checkInAt)
+        (!checkInAt ||
+          checkOutAt.slice(0, 10) !== attendanceDate ||
+          checkOutAt <= checkInAt)
       ) {
         throw httpError("Waktu check-out harus setelah check-in pada tanggal yang sama.");
       }
@@ -450,6 +510,9 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
           office_start_snapshot: schedule?.office_start ?? null,
           office_end_snapshot: schedule?.office_end ?? null,
           is_holiday_snapshot: isHoliday(attendanceDate, schedule, holiday),
+          attendance_status: attendanceStatus,
+          attendance_reason:
+            attendanceStatus === "izin" ? note : null,
           check_in_at: checkInAt,
           check_in_latitude: null,
           check_in_longitude: null,
@@ -484,7 +547,7 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
     },
 
     async listHolidays(user) {
-      assertManager(user);
+      if (!MANAGER_ROLES.has(user?.peran)) getEmployeeId(user);
       return model.listHolidays();
     },
 
@@ -576,7 +639,6 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
 
     async listRecords(query, user) {
       const isManager = MANAGER_ROLES.has(user?.peran);
-      if (!isManager && user?.peran !== "sales") assertManager(user);
       const employeeId = isManager ? null : getEmployeeId(user);
       const currentDate = getCurrentDateTime().date;
       const currentMonth = `${currentDate.slice(0, 7)}-01`;
@@ -588,6 +650,20 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
       const search = String(query.search ?? "").trim();
       if (search.length > 100) {
         throw httpError("Pencarian maksimal 100 karakter.");
+      }
+      const includeInactiveValue = query.include_inactive;
+      if (
+        includeInactiveValue !== undefined &&
+        !["true", "false"].includes(String(includeInactiveValue))
+      ) {
+        throw httpError("Filter data nonaktif tidak valid.");
+      }
+      const includeInactive = includeInactiveValue === "true";
+      if (includeInactive && !isManager) {
+        throw httpError(
+          "Anda tidak memiliki akses untuk melihat absensi nonaktif.",
+          403,
+        );
       }
       const limit = parsePageValue(query.limit, 25, 1, 100, "Batas data");
       const offset = parsePageValue(
@@ -602,6 +678,7 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
         to,
         search,
         employeeId,
+        includeInactive,
         limit,
         offset,
       });
@@ -609,6 +686,22 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
         ...result,
         items: result.items.map(buildRecordStatus),
       };
+    },
+
+    async setRecordActive(idValue, payload, user) {
+      assertManager(user);
+      const id = parsePositiveId(idValue, "Absensi");
+      if (typeof payload?.is_active !== "boolean") {
+        throw httpError("Status aktif absensi tidak valid.");
+      }
+      const record = await model.setRecordActive({
+        id,
+        is_active: payload.is_active,
+        changed_by: getAuditId(user),
+        changed_by_name: getAuditName(user),
+      });
+      if (!record) throw httpError("Data absensi tidak ditemukan.", 404);
+      return buildRecordStatus(record);
     },
 
     async monthlyReport(query, user) {
@@ -642,23 +735,33 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
     async correctRecord(idValue, payload, user) {
       assertManager(user);
       const id = parsePositiveId(idValue, "Absensi");
-      const checkInAt = parseDateTime(payload?.check_in_at, "Waktu check-in");
-      const checkOutAt =
-        payload?.check_out_at == null || payload.check_out_at === ""
-          ? null
-          : parseDateTime(payload.check_out_at, "Waktu check-out");
+      const attendanceStatus = parseAttendanceStatus(
+        payload?.attendance_status,
+      );
       const note = String(payload?.note ?? "").trim();
       if (!note || note.length > 500) {
         throw httpError("Alasan koreksi wajib diisi (maksimal 500 karakter).");
       }
       const attendanceDate = await model.getRecordDate(id);
       if (!attendanceDate) throw httpError("Data absensi tidak ditemukan.", 404);
-      if (checkInAt.slice(0, 10) !== attendanceDate) {
+      const checkInAt =
+        attendanceStatus === "izin"
+          ? null
+          : parseDateTime(payload?.check_in_at, "Waktu check-in");
+      if (checkInAt && checkInAt.slice(0, 10) !== attendanceDate) {
         throw httpError("Waktu check-in harus pada tanggal absensi.");
       }
+      const checkOutAt =
+        attendanceStatus === "izin" ||
+        payload?.check_out_at == null ||
+        payload.check_out_at === ""
+          ? null
+          : parseDateTime(payload.check_out_at, "Waktu check-out");
       if (
         checkOutAt &&
-        (checkOutAt.slice(0, 10) !== attendanceDate || checkOutAt <= checkInAt)
+        (!checkInAt ||
+          checkOutAt.slice(0, 10) !== attendanceDate ||
+          checkOutAt <= checkInAt)
       ) {
         throw httpError("Waktu check-out harus setelah check-in pada tanggal yang sama.");
       }
@@ -666,6 +769,9 @@ export const createAttendanceService = (model, { now = () => new Date() } = {}) 
         id,
         check_in_at: checkInAt,
         check_out_at: checkOutAt,
+        attendance_status: attendanceStatus,
+        attendance_reason:
+          attendanceStatus === "izin" ? note : null,
         note,
         changed_by: getAuditId(user),
         changed_by_name: getAuditName(user),
