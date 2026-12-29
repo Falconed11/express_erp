@@ -80,6 +80,20 @@ test("Overtime listing validates the date range and returns whole-filter aggrega
   );
 });
 
+test("Overtime listing allows admins", async () => {
+  const service = createLemburService({
+    list: async () => ({
+      items: [],
+      total: 0,
+      summary: { total_hours: 0, total_wages: 0 },
+    }),
+  });
+
+  const result = await service.list({ user: { peran: "admin" } });
+
+  assert.equal(result.total, 0);
+});
+
 test("Overtime listing supports all, multiple, and no selected employees", async () => {
   const received = [];
   const service = createLemburService({

@@ -1,4 +1,4 @@
-const MANAGER_ROLES = new Set(["super", "owner"]);
+const MANAGER_ROLES = new Set(["admin", "super", "owner"]);
 const MAX_RATE = 9999999999999.99;
 
 const httpError = (message, statusCode = 400) =>

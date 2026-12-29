@@ -1,4 +1,4 @@
-const MANAGER_ROLES = new Set(["super", "owner"]);
+const MANAGER_ROLES = new Set(["admin", "super", "owner"]);
 
 export const requireLemburManager = (req, res, next) => {
   if (!MANAGER_ROLES.has(req.user?.peran)) {
