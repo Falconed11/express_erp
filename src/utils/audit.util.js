@@ -38,7 +38,6 @@ export const buildAuditEntry = ({
   operationName,
   entityId,
   tableName,
-  action,
   before = {},
   after = {},
   fields,
